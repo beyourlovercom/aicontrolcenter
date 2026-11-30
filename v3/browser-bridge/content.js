@@ -1,11 +1,15 @@
 (()=>{
   'use strict';
-  const CONTENT_VERSION='3.8.29';
+  const CONTENT_VERSION='3.8.33';
   if(globalThis.__AICC_V3_BRIDGE_CONTENT_VERSION__===CONTENT_VERSION)return;
   try{globalThis.__AICC_V3_BRIDGE_CLEANUP__?.();}catch{}
   globalThis.__AICC_V3_BRIDGE_CONTENT_VERSION__=CONTENT_VERSION;
   const BUTTON_ATTR='data-aicc-v3-bridge';
-  for(const stale of document.querySelectorAll(`button[${BUTTON_ATTR}]`))stale.remove();
+  const PASS_ATTR='data-aicc-v3-pass';
+  const PASS_TEXT='pass，按照建议执行下一步';
+  let passPending=false;
+  let lastPassTurn=null;
+  for(const stale of document.querySelectorAll(`button[${BUTTON_ATTR}],button[${PASS_ATTR}]`))stale.remove();
   document.getElementById('aicc-v3-bridge-modal-host')?.remove();
 
   function conversationId(){
@@ -151,21 +155,11 @@
     const label=button.getAttribute('aria-label')||button.getAttribute('title')||'';
     return id==='copy-turn-action-button'||/^(copy|复制)$/i.test(label.trim());
   }
-  function isAssistantActionRow(row){
-    const buttons=[...row.querySelectorAll('button')];
-    if(buttons.length<3)return false;
-    return buttons.some(button=>{
-      const id=button.getAttribute('data-testid')||'';
-      const label=button.getAttribute('aria-label')||button.getAttribute('title')||'';
-      return /regenerate|retry|重新生成|重试/i.test(`${id} ${label}`);
-    })||buttons.length>=4;
-  }
   function actionRowFromCopy(copy){
-    let row=copy.parentElement;
-    for(let depth=0;row&&depth<6;depth++,row=row.parentElement){
-      if(isAssistantActionRow(row))return row;
-    }
-    return null;
+    const controls=copy.closest('.turn-action-controls');
+    if(!controls)return null;
+    const row=copy.parentElement;
+    return row&&controls.contains(row)&&getComputedStyle(row).display.includes('flex')&&getComputedStyle(row).flexDirection==='row'?row:null;
   }
   function turnContainerFromRow(row){
     const direct=row.closest('[data-testid^="conversation-turn-"],article,[data-message-id]');
@@ -187,19 +181,70 @@
     return (clone.innerText||clone.textContent||'').trim();
   }
   function injectButtons(){
-    const copies=[...document.querySelectorAll('button')].filter(isCopyButton);
-    for(const copy of copies){
-      const row=actionRowFromCopy(copy);if(!row||row.querySelector(`button[${BUTTON_ATTR}]`))continue;
-      const text=sourceTextForRow(row);if(!text.trim())continue;
-      const button=document.createElement('button');button.type='button';button.textContent='✦ AICC';button.setAttribute(BUTTON_ATTR,'1');button.setAttribute('aria-label','Send this Assistant turn to AICC');
-      Object.assign(button.style,{marginLeft:'6px',padding:'3px 8px',minHeight:'28px',border:'1px solid rgba(0,0,0,.18)',borderRadius:'999px',background:'transparent',font:'12px system-ui',lineHeight:'1',cursor:'pointer',whiteSpace:'nowrap'});
-      button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();void openExplicitRun(text);});
-      row.appendChild(button);
+    const rows=new Map();
+    for(const copy of document.querySelectorAll('.turn-action-controls button')){
+      if(!isCopyButton(copy))continue;
+      const row=actionRowFromCopy(copy);
+      if(row&&!rows.has(row))rows.set(row,copy);
+    }
+    for(const button of document.querySelectorAll(`button[${BUTTON_ATTR}],button[${PASS_ATTR}]`)){
+      if(!rows.has(button.parentElement))button.remove();
+    }
+    for(const [row] of rows){
+      let button=row.querySelector(`button[${BUTTON_ATTR}]`);
+      if(!button){
+        const text=sourceTextForRow(row);if(!text.trim())continue;
+        button=document.createElement('button');button.type='button';button.textContent='✦ AICC';button.setAttribute(BUTTON_ATTR,'1');button.setAttribute('aria-label','Send this Assistant turn to AICC');
+        Object.assign(button.style,{marginLeft:'6px',padding:'3px 8px',minHeight:'28px',width:'auto',minWidth:'max-content',flex:'0 0 auto',border:'1px solid rgba(0,0,0,.18)',borderRadius:'999px',background:'transparent',font:'12px system-ui',lineHeight:'1',cursor:'pointer',whiteSpace:'nowrap'});
+        button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();void openExplicitRun(sourceTextForRow(row));});
+        row.appendChild(button);
+      }
+      if(row.querySelector(`button[${PASS_ATTR}]`))continue;
+      const pass=document.createElement('button');pass.type='button';pass.textContent='PASS';pass.setAttribute(PASS_ATTR,'1');pass.setAttribute('aria-label','PASS：按照建议执行下一步');pass.title=PASS_TEXT;
+      Object.assign(pass.style,{marginLeft:'4px',padding:'3px 9px',minHeight:'28px',width:'auto',minWidth:'max-content',flex:'0 0 auto',border:'1px solid #15803d',borderRadius:'999px',background:'#15803d',color:'#fff',font:'600 12px system-ui',lineHeight:'1',cursor:'pointer',whiteSpace:'nowrap'});
+      pass.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();void submitOwnerPass(row,pass);});
+      button.after(pass);
     }
   }
 
   const observer=new MutationObserver(()=>{injectButtons();scheduleSnapshot();});observer.observe(document.documentElement,{childList:true,subtree:true});injectButtons();scheduleSnapshot();
-  function composer(){return document.querySelector('#prompt-textarea');}
+  function composer(){return document.querySelector('#prompt-textarea')||document.querySelector('form [contenteditable="true"][role="textbox"].ProseMirror');}
+  function passBusy(){
+    return [...document.querySelectorAll('form button[data-testid="stop-button"],form button[data-testid="composer-stop-button"],form button[aria-label="Stop generating"],form button[aria-label="停止生成"],form button[aria-label="停止"],form button[aria-label="Stop"]')].some(b=>b.getClientRects().length>0);
+  }
+  function passSendControl(box){
+    const scope=box?.closest('form');if(!scope)return null;
+    return [...scope.querySelectorAll('button[data-testid="send-button"],button[data-testid="composer-submit-button"],button[aria-label="发送"],button[aria-label="发送消息"],button[aria-label="Send"],button[aria-label="Send message"],button[type="submit"]')].find(b=>!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&b.getClientRects().length>0)||null;
+  }
+  function passNotice(text){
+    let node=document.getElementById('aicc-pass-notice');
+    if(!node){node=document.createElement('div');node.id='aicc-pass-notice';node.setAttribute('role','status');Object.assign(node.style,{position:'fixed',bottom:'120px',left:'50%',transform:'translateX(-50%)',zIndex:'2147483647',padding:'8px 14px',borderRadius:'8px',background:'#222',color:'#fff',font:'13px system-ui',maxWidth:'80vw',pointerEvents:'none'});document.body.appendChild(node);}
+    node.textContent=text;clearTimeout(node.aiccTimer);node.aiccTimer=setTimeout(()=>node.remove(),3500);
+  }
+  async function submitOwnerPass(row,button){
+    if(passPending)return;
+    const notify=text=>{button.title=text;passNotice(text);};
+    const id=conversationId();
+    if(transientPlanner||!id)return notify('当前对话不可发送 PASS。');
+    const newest=document.querySelectorAll('.turn-action-controls').length?[...document.querySelectorAll('.turn-action-controls')].at(-1):row;
+    if(lastPassTurn?.id===id&&lastPassTurn?.row===newest||passBusy())return notify('当前回复正在处理或已提交 PASS，请勿重复发送。');
+    const box=composer();
+    if(!box||composerValue(box)!=='')return notify('输入框不可用或已有草稿，请先处理。');
+    passPending=true;button.disabled=true;
+    let submitted=false;
+    try{
+      if(!writeComposer(box,PASS_TEXT))return notify('PASS 填写失败，未发送。');
+      const send=await waitFor(()=>conversationId()!==id||passBusy()||composer()!==box||composerValue(box)!==PASS_TEXT?{blocked:true}:passSendControl(box),3000,50);
+      if(!send||send.blocked||conversationId()!==id||passBusy()||composer()!==box||composerValue(box)!==PASS_TEXT)return notify('发送条件已变化，未发送；请检查输入框。');
+      const before=latestTurn('user')?.messageId||null;
+      lastPassTurn={id,row:newest};submitted=true;send.click();
+      const proof=await waitFor(()=>conversationId()===id&&(latestTurnMatches('user',before,PASS_TEXT)||(passBusy()&&composerValue(composer())==='')),12000,150);
+      if(!proof)return notify('PASS 发送结果未确认，请检查对话；不会自动重发。');
+      button.title='PASS 已触发发送';
+    }catch(error){notify(submitted?'PASS 发送结果未确认，请检查对话；不会自动重发。':'PASS 操作失败，未发送。');}
+    finally{passPending=false;button.disabled=false;}
+  }
+
   function composerValue(node){
     if(!node)return null;
     if(node instanceof HTMLTextAreaElement||node instanceof HTMLInputElement)return node.value;
@@ -305,7 +350,7 @@
     try{observer.disconnect();}catch{}
     try{chrome.runtime.onMessage.removeListener(bridgeListener);}catch{}
     clearTimeout(snapshotTimer);clearInterval(snapshotHeartbeat);
-    for(const stale of document.querySelectorAll(`button[${BUTTON_ATTR}]`))stale.remove();
+    for(const stale of document.querySelectorAll(`button[${BUTTON_ATTR}],button[${PASS_ATTR}]`))stale.remove();
     document.getElementById('aicc-v3-bridge-modal-host')?.remove();
   };
 })();
