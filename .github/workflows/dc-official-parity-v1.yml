@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'scripts/byl-remote-mcp/official-parity-*.mjs'
+      - 'scripts/byl-remote-mcp/browser-approved-*.mjs'
+      - 'scripts/byl-remote-mcp/BrowserCompanion.V1.cs'
+      - 'scripts/byl-remote-mcp/agent-release-v1/**'
+      - 'scripts/byl-remote-mcp/package*.json'
       - 'scripts/byl-remote-mcp/remote-v2-live-health.mjs'
       - 'scripts/byl-remote-mcp/remote-v2-signed-health.mjs'
       - 'scripts/byl-remote-mcp/remote-v2-*.test.mjs'
@@ -40,5 +44,28 @@ jobs:
         run: >
           node --test
           scripts/byl-remote-mcp/official-parity-*.test.mjs
+          scripts/byl-remote-mcp/browser-approved-plan.test.mjs
+          scripts/byl-remote-mcp/agent-release-v1/agent-integration.test.mjs
           scripts/byl-remote-mcp/remote-v2-live-health.test.mjs
           scripts/byl-remote-mcp/remote-v2-signed-health.test.mjs
+
+  windows-browser-companion-source:
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify source pins and compile unsigned candidate
+        shell: pwsh
+        working-directory: scripts/byl-remote-mcp
+        run: |
+          $src = Get-Content BrowserCompanion.V1.cs -Raw
+          $pins = [regex]::Matches($src, 'Pin\(dir,"([^"]+)","([A-F0-9]{64})"\)')
+          if ($pins.Count -ne 6) { throw 'SOURCE_PIN_COUNT' }
+          foreach ($pin in $pins) {
+            $actual = (Get-FileHash -LiteralPath $pin.Groups[1].Value -Algorithm SHA256).Hash
+            if ($actual -ne $pin.Groups[2].Value) { throw 'SOURCE_PIN_MISMATCH' }
+          }
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:"$env:RUNNER_TEMP\BrowserCompanion.V1.exe" BrowserCompanion.V1.cs
+          if ($LASTEXITCODE -ne 0) { throw 'COMPILE_FAILED' }
+          Write-Host 'UNSIGNED_SOURCE_COMPILE_PASS — NOT DEPLOYABLE'

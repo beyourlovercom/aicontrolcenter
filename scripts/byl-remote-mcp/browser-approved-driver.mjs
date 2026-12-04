@@ -1,0 +1,56 @@
+/**
+ * Scoped driver for a separately authorized dedicated browser page.
+ * Uses the existing Puppeteer page APIs; no remote eval, selector, URL or path.
+ * The local host must own the browser and supply only its dedicated page.
+ */
+import {readFile,lstat,realpath} from 'node:fs/promises';
+import {resolve,dirname,join,basename} from 'node:path';
+import {createHash} from 'node:crypto';
+import {prepareLocalBrowserManifest} from './browser-approved-device.mjs';
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const denied=()=>{throw Error('LOCAL_BROWSER_SCOPE_DENIED');};
+export async function createScopedBrowserDriver({manifest,page,browser,fileRoot,signal,active}={}){
+ const {manifest:m}=prepareLocalBrowserManifest(manifest);
+ if(!page||!browser||typeof active!=='function'||typeof fileRoot!=='string')denied();
+ const allowed=new Set(Object.values(m.targets)),origin=new URL(Object.values(m.targets)[0]).origin;
+ const root=await realpath(fileRoot);let closed=false,navigated=false;
+ const isActive=()=>!closed&&!signal?.aborted&&active()===true&&!page.isClosed();
+ function guard(){if(!isActive())denied();}
+ function checkPage(){guard();if(!allowed.has(page.url()))denied();}
+ async function close(){if(closed)return;closed=true;await browser.close();}
+ const intercept=r=>{try{
+  if(!isActive()){void r.abort().catch(()=>{});return;}
+  const u=new URL(r.url()),main=r.isNavigationRequest();
+  if(u.origin!==origin||(main&&(!allowed.has(u.href)||r.frame()!==page.mainFrame()))){void r.abort().catch(()=>{});return;}
+  void r.continue().catch(()=>{});
+ }catch{void r.abort().catch(()=>{});}};
+ try{guard();if(page.url()!=='about:blank')denied();await page.setRequestInterception(true);page.on('request',intercept);page.on('popup',p=>{void p.close().catch(()=>{});void close().catch(()=>{});});}
+ catch(e){await close().catch(()=>{});throw e;}
+ const need=(name,key)=>{const s=m.elements[name]?.[key];if(!s)denied();return s;};
+ async function approvedFiles(ids){
+  if(!Array.isArray(ids)||ids.length<1||ids.length>5||new Set(ids).size!==ids.length)denied();
+  const result=[];
+  for(const id of ids){const f=m.files[id];if(!f)denied();const candidate=join(root,f.name),stat=await lstat(candidate),actual=await realpath(candidate);
+   if(!stat.isFile()||stat.isSymbolicLink()||dirname(actual)!==root||basename(actual)!==f.name||stat.size!==f.size||sha(await readFile(actual))!==f.sha256)denied();result.push(actual);}
+  return result;
+ }
+ return Object.freeze({close,async call(op){
+  guard();const a=op.arguments;
+  if(op.name==='desktop_status')return {ok:true,connected:true,mode:'dedicated-browser'};
+  if(op.name==='browser_list_tabs')return {ok:true,tabs:navigated&&allowed.has(page.url())?[{id:m.pageId,title:(await page.title()).slice(0,200)}]:[]};
+  if(a.pageId!==m.pageId)denied();
+  if(op.name==='browser_navigate'){const url=m.targets[a.targetId];if(!allowed.has(url)||(!navigated&&page.url()!=='about:blank')||(navigated&&!allowed.has(page.url())))denied();await page.goto(url,{waitUntil:'domcontentloaded',timeout:10000});checkPage();navigated=true;return {ok:true,targetId:a.targetId};}
+  checkPage();
+  if(op.name==='browser_click'){await page.click(need(op.name,a.elementId));checkPage();return {ok:true};}
+  if(op.name==='browser_type'){const s=need(op.name,a.elementId),t=m.texts[a.textId];if(typeof t!=='string')denied();
+   const allowedInput=await page.$eval(s,el=>el instanceof HTMLTextAreaElement||(el instanceof HTMLInputElement&&['text','search','email','url','tel'].includes(el.type)));if(!allowedInput)denied();
+   checkPage();await page.click(s,{clickCount:3});await page.keyboard.press('Backspace');if(t)await page.type(s,t);checkPage();
+   if(await page.$eval(s,el=>el.value)!==t)denied();return {ok:true};}
+  if(op.name==='browser_upload_file'){const s=need(op.name,a.elementId),paths=await approvedFiles(a.fileIds);checkPage();const el=await page.$(s);if(!el)denied();const fileInput=await page.$eval(s,(el,count)=>el instanceof HTMLInputElement&&el.type==='file'&&(el.multiple||count===1),paths.length);if(!fileInput)denied();
+   await el.uploadFile(...paths);checkPage();const names=await page.$eval(s,el=>Array.from(el.files,f=>f.name));if(names.length!==paths.length||names.some((n,i)=>n!==m.files[a.fileIds[i]].name))denied();return {ok:true,selectedFiles:names,serverUploadVerified:false};}
+  if(op.name==='browser_wait'){const c=m.conditions[a.conditionId];if(!c||!Number.isInteger(a.timeoutMs)||a.timeoutMs<1||a.timeoutMs>10000)denied();await page.waitForFunction((s,t)=>document.querySelector(s)?.textContent===t,{timeout:a.timeoutMs},c.selector,c.text);checkPage();return {ok:true};}
+  if(op.name==='browser_get_page'){const title=(await page.title()).slice(0,200),text=await page.$eval('body',el=>el.innerText.slice(0,4096));checkPage();return {ok:true,title,text};}
+  if(op.name==='desktop_screenshot'){let image=Buffer.from(await page.screenshot({type:'png'})),mimeType='image/png';if(image.length>30000){image=Buffer.from(await page.screenshot({type:'jpeg',quality:35}));mimeType='image/jpeg';}checkPage();if(image.length<1||image.length>30000)denied();return {ok:true,mimeType,data:image.toString('base64'),sha256:sha(image)};}
+  denied();
+ }});
+}

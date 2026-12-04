@@ -12,6 +12,7 @@ import {readFile, appendFile, stat} from 'node:fs/promises';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {createAgentHandler} from './agent-core.mjs';
+import {createBrowserAgentRelay,BROWSER_AGENT_NAMES} from './browser-approved-agent-relay.mjs';
 
 function privateBind(value) {
   if (typeof value !== 'string' || isIP(value) !== 4 || value === '0.0.0.0') return false;
@@ -40,7 +41,10 @@ function releaseConfig(env) {
   try { allowedTools = JSON.parse(env.DC_AGENT_ALLOWED_TOOLS_JSON || ''); }
   catch { throw Error('AGENT_ALLOWED_TOOLS_REQUIRED'); }
   // The core validates the exact allowed tool names; never discover-and-allow all.
-  return {bind,peer,port,command,audit,key,allowedTools};
+  const browserExe=env.DC_AGENT_BROWSER_COMPANION_EXE;
+  if(browserExe&&(process.platform!=='win32'||!Array.isArray(allowedTools)||BROWSER_AGENT_NAMES.some(n=>!allowedTools.includes(n))))throw Error('AGENT_BROWSER_CONFIG_DENIED');
+  if(!browserExe&&Array.isArray(allowedTools)&&BROWSER_AGENT_NAMES.some(n=>allowedTools.includes(n)))throw Error('AGENT_BROWSER_DISABLED');
+  return {bind,peer,port,command,audit,key,allowedTools,browserExe:browserExe?privateFilePath(browserExe):null};
 }
 async function createSdkBridge(command) {
   const info = await stat(command);
@@ -95,14 +99,14 @@ export async function startApprovedAgent({
   const cfg = releaseConfig(env);
   const gatewayKey = await readFile(cfg.key, 'utf8');
   const sdk = await bridgeFactory(cfg.command);
-  let server;
+  let server,browser;
   try {
+    if(cfg.browserExe)browser=createBrowserAgentRelay({executable:cfg.browserExe});
     const handler = createAgentHandler({
       publicKey:gatewayKey, allowedPeer:cfg.peer, allowedTools:cfg.allowedTools,
-      listTools:sdk.listTools, callTool:sdk.callTool,
-      auditEvent:record => auditWrite(cfg.audit,
-        JSON.stringify({ts:new Date().toISOString(), ...record})+'\n',
-        {encoding:'utf8',mode:0o600,flag:'a'})
+      listTools:async()=>{const out=await sdk.listTools();return browser?{tools:[...(out.tools||[]).filter(t=>!BROWSER_AGENT_NAMES.includes(t.name)),...browser.listTools()]}:out;},
+      callTool:call=>BROWSER_AGENT_NAMES.includes(call.name)?(browser?browser.callTool(call):Promise.reject(Error('AGENT_BROWSER_DISABLED'))):sdk.callTool(call),
+      auditEvent:async record=>{try{await auditWrite(cfg.audit,JSON.stringify({ts:new Date().toISOString(), ...record})+'\n',{encoding:'utf8',mode:0o600,flag:'a'});}catch(e){browser?.close();throw e;}}
     });
     server = serverFactory(handler);
     await new Promise((resolve, reject) => {
@@ -114,19 +118,19 @@ export async function startApprovedAgent({
     });
   } catch(e) {
     try { server?.close(); } catch {}
-    try { await sdk.close(); } catch {}
+    try { browser?.close();await sdk.close(); } catch {}
     throw e;
   }
   // This is a controlled process stop handler, not a restart API.
   function stop() {
-    server.close(() => sdk.close().catch(() => {}));
+    browser?.close();server.close(() => sdk.close().catch(() => {}));
   }
   process.once('SIGTERM',stop);
   process.once('SIGINT',stop);
   return {server, close:async () => {
     process.off('SIGTERM',stop);
     process.off('SIGINT',stop);
-    await new Promise(resolve=>server.close(resolve));
+    browser?.close();await new Promise(resolve=>server.close(resolve));
     await sdk.close();
   }};
 }
