@@ -6,7 +6,8 @@
   "description": "Isolated scoped Dev GUI MCP tools",
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
-    "jose": "6.2.12"
+    "jose": "6.2.12",
+    "puppeteer-core": "25.13.0"
   },
   "scripts": {
     "test": "node --test *.test.mjs"

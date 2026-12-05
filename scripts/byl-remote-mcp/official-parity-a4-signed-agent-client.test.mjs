@@ -9,7 +9,8 @@ const targets={
  'us-macmini':'http://127.0.0.1:8791',
  'china-mac':'http://100.64.21.44:8791',
  'windows':'http://10.1.2.3:8791',
- '007windows':'http://192.168.1.8:8791'
+ '007windows':'http://192.168.1.8:8791',
+ 'pairdoll-windows':'http://192.168.1.9:8791'
 };
 function fixture({reply={ok:true,result:{safe:true}},status=true}={}){
  const calls=[];
@@ -108,4 +109,13 @@ test('external PKCS8 Ed25519 PEM is supported without persisting it in GitHub or
  const value=await transport.agentGet('us-macmini','/v1/tools');
  assert.deepEqual(value,{ok:true,result:{safe:true}});
  assert.equal(JSON.stringify(transport).includes('PRIVATE KEY'),false);
+});
+
+test('fifth existing Windows device uses only its registered signed endpoint; incomplete or extra registries fail closed',async()=>{
+ const f=fixture(),api=createCredentialFreeSignedAgentClient(f.config);
+ await api.agentGet('pairdoll-windows','/v1/tools');
+ assert.equal(f.calls[0].url,targets['pairdoll-windows']+'/v1/tools');
+ const missing={...targets};delete missing['pairdoll-windows'];
+ assert.throws(()=>createCredentialFreeSignedAgentClient({...f.config,targets:missing}),{message:'PARITY_TARGET_REGISTRY_INVALID'});
+ assert.throws(()=>createCredentialFreeSignedAgentClient({...f.config,targets:{...targets,outsider:'http://192.168.1.10:8791'}}),{message:'PARITY_TARGET_REGISTRY_INVALID'});
 });

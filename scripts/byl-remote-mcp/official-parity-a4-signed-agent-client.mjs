@@ -31,7 +31,7 @@ export function createCredentialFreeSignedAgentClient({
  maxResponseChars=65536
 }={}){
  if(!targets||typeof targets!=='object'||Array.isArray(targets)||
-    Object.keys(targets).length!==4||
+    Object.keys(targets).length!==CANONICAL_DEVICE_IDS.length||
     CANONICAL_DEVICE_IDS.some(id=>!Object.hasOwn(targets,id)))
   throw Error('PARITY_TARGET_REGISTRY_INVALID');
  const urls=Object.freeze(Object.fromEntries(

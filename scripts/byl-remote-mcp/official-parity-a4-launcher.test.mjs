@@ -11,7 +11,8 @@ const synthTargets={
  'us-macmini':'http://127.0.0.1:8791',
  'china-mac':'http://100.64.1.2:8791',
  'windows':'http://10.1.2.3:8791',
- '007windows':'http://192.168.0.55:8791'
+ '007windows':'http://192.168.0.55:8791',
+ 'pairdoll-windows':'http://192.168.0.56:8791'
 };
 function fixture(){
  const dir=mkdtempSync(join(tmpdir(),'a4-runtime-contract-'));
@@ -56,7 +57,7 @@ function fixture(){
  return {dir,env,manifest,data,token,key,audit,importPrivate,
   dispose:()=>rmSync(dir,{recursive:true,force:true})};
 }
-test('manifest is strict four-device private-only fields and immutable on parse',()=>{
+test('manifest is strict five-device private-only fields and immutable on parse',()=>{
  const f=fixture();
  try{
   assert.equal(parseA4LaunchManifest(f.data).allowedHosts.length,2);

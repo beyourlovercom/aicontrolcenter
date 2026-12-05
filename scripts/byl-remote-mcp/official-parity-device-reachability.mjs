@@ -5,7 +5,7 @@
  * Never infer READY from registration alone or report unverified as verified.
  * No raw Agent payload, URL, credential, traceback or network metadata escapes.
  */
-const DEVICES=Object.freeze(['us-macmini','china-mac','windows','007windows']);
+const DEVICES=Object.freeze(['us-macmini','china-mac','windows','007windows','pairdoll-windows']);
 const NAME=/^[a-z][a-z0-9_]{0,63}$/;
 const deny=code=>{throw Error(code);};
 

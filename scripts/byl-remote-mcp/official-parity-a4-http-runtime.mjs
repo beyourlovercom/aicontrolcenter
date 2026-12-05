@@ -37,7 +37,7 @@ export function createCredentialFreeOAuthHttpRuntime({
  bearerToken,allowedHosts,
  createMcpExpressApp,StreamableHTTPServerTransport,McpServer,z,
  agentGet,agentCall,canExposeRemoteCall,authorizeRemoteCall,
- listAuthorizedRemoteToolNames,getDeviceStatuses,auditLegacyOperation,auditOperation,logger
+ listAuthorizedRemoteToolNames,getDeviceStatuses,auditLegacyOperation,auditOperation,browserPlanBindings,logger
 }={}){
  if(!env||typeof env!=='object'||Array.isArray(env)||
     env.BYL_MCP_STAGING!=='0'||env.BYL_MCP_OAUTH_COMPAT_CANDIDATE!=='1'||
@@ -71,6 +71,8 @@ export function createCredentialFreeOAuthHttpRuntime({
     ![undefined,'0','1'].includes(env.BYL_MCP_DEVICE_LIVE_STATUS_ENABLED)||
     typeof auditLegacyOperation!=='function'||
     (env.BYL_MCP_PARITY_CORE_READ_ENABLED==='1'&&typeof auditOperation!=='function')||
+    ![undefined,'0','1'].includes(env.BYL_MCP_BROWSER_MVP_ENABLED)||
+    (env.BYL_MCP_BROWSER_MVP_ENABLED==='1'&&(typeof browserPlanBindings?.resolveScope!=='function'||typeof browserPlanBindings?.verifyPendingReceipt!=='function'||browserPlanBindings?.signingKey?.type!=='private'||browserPlanBindings.signingKey.asymmetricKeyType!=='ed25519'))||
     typeof z?.string!=='function')
   reject('PARITY_RUNTIME_POLICY_INCOMPLETE');
  const app=createMcpExpressApp({host:LOOPBACK,allowedHosts:hosts});
@@ -110,7 +112,7 @@ export function createCredentialFreeOAuthHttpRuntime({
    ({server}=createCredentialFreeOAuthToolSurface({
     McpServer,z,principal:req.bylPrincipal,
     agentGet,agentCall,canExposeRemoteCall,authorizeRemoteCall,
-    listAuthorizedRemoteToolNames,getDeviceStatuses,auditLegacyOperation,auditOperation,env
+    listAuthorizedRemoteToolNames,getDeviceStatuses,auditLegacyOperation,auditOperation,browserPlanBindings,env
    }));
    transport=new StreamableHTTPServerTransport({
     sessionIdGenerator:undefined,enableJsonResponse:true

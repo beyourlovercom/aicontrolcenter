@@ -18,9 +18,11 @@ import * as z from 'zod';
 import {createCredentialFreeOAuthHttpRuntime} from './official-parity-a4-http-runtime.mjs';
 import {createCredentialFreeSignedAgentClient} from './official-parity-a4-signed-agent-client.mjs';
 import {createDeviceReachabilityView} from './official-parity-device-reachability.mjs';
+import {createPrivateKey,createPublicKey} from 'node:crypto';
+import {verifyBrowserReceipt} from './browser-approved-submit.mjs';
 
 const LABEL='com.byl.remote-mcp-oauth-compat';
-const ALLOWED=['us-macmini','china-mac','windows','007windows'];
+const ALLOWED=['us-macmini','china-mac','windows','007windows','pairdoll-windows'];
 function fail(code){throw Error(code);}
 function privateFile(path,{regular=true}={}){
  if(typeof path!=='string'||!isAbsolute(path)||path.length>1024)
@@ -55,7 +57,7 @@ export function parseA4LaunchManifest(value){
   fail('A4_MANIFEST_INVALID');
  if(![v.runtimeDir,v.bearerPath,v.signingKeyPath,v.auditPath].every(isNonblankString)||
     !v.targets||typeof v.targets!=='object'||Array.isArray(v.targets)||
-    Object.keys(v.targets).length!==4||ALLOWED.some(id=>!Object.hasOwn(v.targets,id))||
+    Object.keys(v.targets).length!==ALLOWED.length||ALLOWED.some(id=>!Object.hasOwn(v.targets,id))||
     !Array.isArray(v.allowedHosts)||v.allowedHosts.length<2)
   fail('A4_MANIFEST_INVALID');
  return Object.freeze({...v,targets:Object.freeze({...v.targets}),
@@ -118,6 +120,14 @@ export async function launchA4OAuthService({
  });
  const reachability=env.BYL_MCP_DEVICE_LIVE_STATUS_ENABLED==='1'
   ?createDeviceReachabilityView({agentGet:agent.agentGet}):null;
+ let browserPlanBindings;
+ if(env.BYL_MCP_BROWSER_MVP_ENABLED==='1'){
+  const b=await importPrivate(join(dir,'browser-plan-policy.mjs'));
+  if(typeof b.resolveScope!=='function'||typeof b.receiptPublicKeyFile!=='string')fail('A4_BROWSER_PRIVATE_BINDINGS_REQUIRED');
+  const receiptPublicKey=createPublicKey(readPrivate(b.receiptPublicKeyFile));
+  if(receiptPublicKey.asymmetricKeyType!=='ed25519')fail('A4_BROWSER_RECEIPT_KEY_DENIED');
+  browserPlanBindings={resolveScope:b.resolveScope,signingKey:createPrivateKey(signingKey),receiptPublicKey,verifyPendingReceipt:({envelope,reply,requestDigest})=>verifyBrowserReceipt({receipt:reply,publicKey:receiptPublicKey,requestId:envelope.body.id,principalHash:envelope.body.principalHash,requestDigest,event:'PENDING'})};
+ }
  const runtime=createCredentialFreeOAuthHttpRuntime({
   env,endpointRouting:routing.endpointRouting,
   getAccessConfig:auth.getAccessConfig,
@@ -129,7 +139,7 @@ export async function launchA4OAuthService({
   authorizeRemoteCall:policy.authorizeRemoteCall,
   listAuthorizedRemoteToolNames:policy.listAuthorizedRemoteToolNames,
   getDeviceStatuses:reachability?.list,
-  auditLegacyOperation:auditor,auditOperation:auditor,
+  auditLegacyOperation:auditor,auditOperation:auditor,browserPlanBindings,
   logger:{error:()=>logger.error?.('A4_OAUTH_RUNTIME_REQUEST_FAILED')}
  });
  // When not explicitly approved to bind, this is only an inert constructor.

@@ -16,12 +16,12 @@ mkdir "$out/staging"
 
 # Existing public GitHub package dependency versions and integrity-locked graph.
 # A dependency update must separately pass source review before these change.
-[[ "$(git -C "$root" hash-object scripts/byl-remote-mcp/package.json)" == 5692e581c17eac6e477b6e1b46549a38940fdd0f ]] \
+[[ "$(git -C "$root" hash-object scripts/byl-remote-mcp/package.json)" == 3eb506e6e33a21d9be1c927fd86c90f784445178 ]] \
   || die "PACKAGE_DECLARATION_DRIFT"
-[[ "$(git -C "$root" hash-object scripts/byl-remote-mcp/package-lock.json)" == 16d583bea3a56573482cc6ba994a1db090e9af59 ]] \
+[[ "$(git -C "$root" hash-object scripts/byl-remote-mcp/package-lock.json)" == b9f0aa6ff4021b2278014c3532b85fd35bef33d0 ]] \
   || die "PACKAGE_LOCK_DRIFT"
 
-for name in agent-core.mjs agent-entry.mjs; do
+for name in agent-core.mjs agent-entry.mjs browser-approved-agent-relay.mjs; do
   source="$root/scripts/byl-remote-mcp/agent-release-v1/$name"
   [[ -f "$source" && ! -L "$source" ]] || die "PUBLIC_AGENT_SOURCE_MISSING"
   cp "$source" "$out/staging/$name"
@@ -35,7 +35,7 @@ done
 # that resemble private IPs. Do not weaken the shared scanner. Instead bind
 # pinned dependency files in the outer signed TAR with their own checksums.
 mkdir "$out/reviewed-code"
-cp "$out/staging/agent-core.mjs" "$out/staging/agent-entry.mjs" "$out/reviewed-code/"
+cp "$out/staging/agent-core.mjs" "$out/staging/agent-entry.mjs" "$out/staging/browser-approved-agent-relay.mjs" "$out/reviewed-code/"
 node "$root/scripts/byl-remote-mcp/agent-versioned-release.mjs" build \
   "$out/reviewed-code" "$out/offline-bundle" us-macmini \
   "$GITHUB_SHA" "$GITHUB_SHA" aicc-agent-source-v1 > /dev/null
@@ -56,6 +56,7 @@ cp "$out/staging/package.json" "$out/staging/package-lock.json" "$out/tar-root/l
   npm ci --ignore-scripts --omit=dev --no-fund --no-audit --silent &&
   node --check agent-core.mjs &&
   node --check agent-entry.mjs &&
+  node --check browser-approved-agent-relay.mjs &&
   node --input-type=module -e "import('./agent-entry.mjs').then(m => { if(typeof m.startApprovedAgent !== 'function') process.exit(3); console.log('ISOLATED_RUNTIME_IMPORT=PASS'); })")
 
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='@0' \

@@ -1,0 +1,8 @@
+# Byte-exact source pins used by the Windows Companion.
+BrowserCompanion.V1.cs text eol=lf
+browser-approved-runtime.mjs text eol=lf
+browser-approved-device.mjs text eol=lf
+browser-approved-driver.mjs text eol=lf
+browser-approved-submit.mjs text eol=lf
+browser-approved-plan.mjs text eol=lf
+package-lock.json text eol=lf

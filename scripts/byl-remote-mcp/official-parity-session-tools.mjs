@@ -2,7 +2,7 @@
  * Named read-only diagnostic tools for the existing DC Operator Policy.
  * No start_process, interact_with_process, force_terminate or kill action.
  */
-const IDS=Object.freeze(['us-macmini','china-mac','windows','007windows']);
+const IDS=Object.freeze(['us-macmini','china-mac','windows','007windows','pairdoll-windows']);
 const OPERATIONS=Object.freeze({dc_list_sessions:'list_sessions',dc_list_processes:'list_processes'});
 const fail=code=>({isError:true,content:[{type:'text',text:code}]});
 export function registerParitySessionTools({server,z,principal,authorizeRemoteCall,delegate}={}){
