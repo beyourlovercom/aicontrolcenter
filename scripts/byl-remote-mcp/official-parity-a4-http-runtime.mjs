@@ -72,6 +72,7 @@ export function createCredentialFreeOAuthHttpRuntime({
     typeof auditLegacyOperation!=='function'||
     (env.BYL_MCP_PARITY_CORE_READ_ENABLED==='1'&&typeof auditOperation!=='function')||
     ![undefined,'0','1'].includes(env.BYL_MCP_BROWSER_MVP_ENABLED)||
+    (env.BYL_MCP_BROWSER_MVP_ENABLED==='1'&&env.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED!=='1')||
     (env.BYL_MCP_BROWSER_MVP_ENABLED==='1'&&(typeof browserPlanBindings?.resolveScope!=='function'||typeof browserPlanBindings?.verifyPendingReceipt!=='function'||browserPlanBindings?.signingKey?.type!=='private'||browserPlanBindings.signingKey.asymmetricKeyType!=='ed25519'))||
     typeof z?.string!=='function')
   reject('PARITY_RUNTIME_POLICY_INCOMPLETE');

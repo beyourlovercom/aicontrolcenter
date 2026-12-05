@@ -49,6 +49,7 @@ export function createCredentialFreeOAuthToolSurface({
   throw Error('DEVICE_LIVE_STATUS_FLAG_INVALID');
  if(![undefined,'0','1'].includes(env?.BYL_MCP_BROWSER_MVP_ENABLED))throw Error('BROWSER_MVP_FLAG_INVALID');
  const browserEnabled=env?.BYL_MCP_BROWSER_MVP_ENABLED==='1';
+ if(browserEnabled&&env?.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED!=='1')throw Error('BROWSER_MVP_DISCOVERY_REQUIRED');
  const browserSubmit=browserEnabled?createBrowserPlanSubmitter({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,resolveScope:browserPlanBindings?.resolveScope,signingKey:browserPlanBindings?.signingKey,verifyPendingReceipt:browserPlanBindings?.verifyPendingReceipt,agentCall}):null;
  const browserQuery=browserEnabled?createBrowserPlanQuery({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,agentCall,receiptPublicKey:browserPlanBindings?.receiptPublicKey}):null;
  const liveStatusEnabled=env?.BYL_MCP_DEVICE_LIVE_STATUS_ENABLED==='1';

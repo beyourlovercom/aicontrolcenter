@@ -8,7 +8,7 @@ Scope: 007windows only. Existing OAuth and Agent transport, one dedicated user-a
 - Run affected parity, browser plan/device/relay and Agent integration tests; perform exact-head CI and independent source review. Prior synthetic Dev evidence is not final business UAT.
 
 ## Private deployment prerequisites (do not put actual values in Git)
-- Trusted private OAuth policy resolver exports resolveScope and receiptPublicKeyFile; existing Operator Policy must explicitly allow the scoped plan operations and status/cancel. Enable BYL_MCP_BROWSER_MVP_ENABLED only after the release gate.
+- Trusted private OAuth policy resolver exports resolveScope and receiptPublicKeyFile; existing Operator Policy must explicitly allow the scoped plan operations and status/cancel. Enable BYL_MCP_BROWSER_MVP_ENABLED only after the release gate, with BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED=1 and the existing explicit policy resolver.
 - Device-side exact current logged-in user SID in Session 1 and protected local profile, file staging, state directory, trusted manifest, public Gateway key and private device receipt key. Never reuse an existing main Chrome profile or expose a remote approval method. Same-user processes are trusted, not isolated from each other. No separate Windows service or service-account certificate store is used.
 - Existing Session 1 Agent directly reuses createBrowserAgentRelay with a fixed, signed executable and exact internal relay allowlist; locked dependency graph. Local companion startup uses a trusted private configuration, fixed Node binary and the actual current user SID. Session 0 service-host deployment route is superseded; do not install it. No deployment/install command is authorized by this document.
 
