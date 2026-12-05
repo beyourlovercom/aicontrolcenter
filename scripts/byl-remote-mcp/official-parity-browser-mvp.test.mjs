@@ -19,7 +19,8 @@ function fixture({enabled=true,principal,denyTool,auditOK=true,badReceipt=false}
  agentCall:async(device,name,args)=>{calls.push({device,name,args});if(name!==BROWSER_PLAN_AGENT_TOOL)return {result:'legacy'};
  const checked=verifyBrowserPlanEnvelope(args.envelope,{scope,publicKey:g.publicKey});const body={event:'PENDING',id:args.envelope.body.id,requestDigest:checked.requestDigest};const sig=sign(null,Buffer.from(JSON.stringify(body)),d.privateKey).toString('base64');return {body,sig:badReceipt?'bad':sig};},
  browserPlanBindings:{resolveScope:({planId})=>planId===scope.planId?scope:null,signingKey:g.privateKey,verifyPendingReceipt:({envelope,reply,requestDigest})=>reply?.body?.event==='PENDING'&&reply.body.id===envelope.body.id&&reply.body.requestDigest===requestDigest&&verify(null,Buffer.from(JSON.stringify(reply.body)),d.publicKey,Buffer.from(reply.sig,'base64'))},
- env:{BYL_MCP_BROWSER_MVP_ENABLED:enabled?'1':'0'}};
+ listAuthorizedRemoteToolNames:()=>[],
+ env:{BYL_MCP_BROWSER_MVP_ENABLED:enabled?'1':'0',BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED:enabled?'1':'0'}};
  return {input,calls,audit,scope,operations,g};
 }
 async function withClient(f,fn){const {server}=createCredentialFreeOAuthToolSurface(f.input);const [a,b]=InMemoryTransport.createLinkedPair();const client=new Client({name:'browser-mvp-contract',version:'1.0.0'},{capabilities:{}});await server.connect(b);await client.connect(a);try{return await fn(client);}finally{await client.close();await server.close();}}
@@ -31,3 +32,22 @@ test('wrong device, client-supplied identity and direct tool denied before deleg
 test('internal/read-only, denied operation and unavailable audit never delegate',async()=>{for(const opt of [{principal:{kind:'internal',canOperate:true}},{principal:{kind:'cloudflare-access',canOperate:false,subjectHash:'a'.repeat(64)}},{denyTool:'browser_upload_file'},{auditOK:false}]){const f=fixture(opt);await withClient(f,async c=>{assert.equal((await call(c,request(f))).isError,true);assert.equal(f.calls.length,0);});}});
 test('unverified receipt is not reported as approval or pending success',async()=>{const f=fixture({badReceipt:true});await withClient(f,async c=>{assert.equal((await call(c,request(f))).isError,true);assert.equal(f.calls.length,1);});});
 test('feature on requires trusted dependencies at construction',()=>{const f=fixture();delete f.input.browserPlanBindings;assert.throws(()=>createCredentialFreeOAuthToolSurface(f.input),/BROWSER_MVP_BINDINGS_REQUIRED/);});
+
+test('current-user mode discovers only authorized plan wrappers, never native internal names',async()=>{
+ for(const option of [{enabled:true},{enabled:false},{principal:{kind:'internal',canOperate:true}},{principal:{kind:'cloudflare-access',canOperate:false,subjectHash:'a'.repeat(64)}}]){
+  const f=fixture(option);f.input.env.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED='1';
+  f.input.agentGet=async()=>({tools:[{name:'read_file'},{name:'desktop_submit_signed_plan'}]});
+  f.input.listAuthorizedRemoteToolNames=()=>['read_file','desktop_execute_plan','desktop_plan_status','desktop_plan_cancel'];
+  await withClient(f,async c=>{
+   const r=await c.callTool({name:'remote_list_tools',arguments:{deviceId:'007windows'}});
+   const names=JSON.parse(r.content[0].text).tools.map(t=>t.name);
+   if(option.principal?.kind==='internal'){assert.deepEqual(names,['read_file','desktop_submit_signed_plan']);return;}
+   if(option.principal?.canOperate===false){assert.deepEqual(names,[]);return;}
+   assert.deepEqual(names,option.enabled===false?['read_file']:['read_file','desktop_execute_plan','desktop_plan_status','desktop_plan_cancel']);
+   const other=await c.callTool({name:'remote_list_tools',arguments:{deviceId:'windows'}});
+   assert.deepEqual(JSON.parse(other.content[0].text).tools.map(t=>t.name),['read_file']);
+  });
+ }
+});
+
+test('browser release requires scoped discovery flag',()=>{const f=fixture();f.input.env.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED='0';assert.throws(()=>createCredentialFreeOAuthToolSurface(f.input),/BROWSER_MVP_DISCOVERY_REQUIRED/);});

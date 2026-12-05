@@ -16,7 +16,7 @@ using System.Collections.Generic;
 using System.Windows.Forms;
 using Microsoft.Win32.SafeHandles;
 class BrowserCompanion : Form {
- const string PipeName="BYL-DC-Interactive-V1";
+ const string PipeName="BYL-DC-Interactive-User-V1";
  const int MaxFrame=65536;
  static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=MaxFrame,RecursionLimit=32};
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetNamedPipeClientSessionId(SafePipeHandle h,out uint s);
@@ -26,7 +26,18 @@ class BrowserCompanion : Form {
  [DllImport("user32.dll")]static extern bool CloseDesktop(IntPtr h);
  static bool Unlocked(){IntPtr h=OpenInputDesktop(0,false,1);if(h==IntPtr.Zero)return false;try{var b=new StringBuilder(128);int n;return GetUserObjectInformation(h,2,b,256,out n)&&b.ToString()=="Default";}finally{CloseDesktop(h);}}
  static int Session(){return Process.GetCurrentProcess().SessionId;}
- static bool HasSid(WindowsIdentity i,SecurityIdentifier sid){return i.User.Equals(sid)||(i.Groups!=null&&i.Groups.Contains(sid));}
+ [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetNamedPipeServerProcessId(SafePipeHandle h,out uint pid);
+ [DllImport("kernel32.dll",SetLastError=true)]static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+ [DllImport("advapi32.dll",SetLastError=true)]static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+ [DllImport("kernel32.dll",SetLastError=true)]static extern bool CloseHandle(IntPtr h);
+ static bool SameUserServer(SafePipeHandle h){
+  uint pid;if(!GetNamedPipeServerProcessId(h,out pid))return false;
+  IntPtr process=OpenProcess(0x1000,false,pid),token=IntPtr.Zero;
+  if(process==IntPtr.Zero)return false;
+  try{if(!OpenProcessToken(process,8,out token))return false;
+   using(var peer=new WindowsIdentity(token))using(var self=WindowsIdentity.GetCurrent())return peer.User.Equals(self.User);
+  }finally{if(token!=IntPtr.Zero)CloseHandle(token);CloseHandle(process);}
+ }
  static byte[] Exact(Stream p,int len,int timeoutMs){byte[] b=new byte[len];int n=0;while(n<len){var task=p.ReadAsync(b,n,len-n);if(!task.Wait(timeoutMs))throw new IOException("PIPE_TIMEOUT");int r=task.Result;if(r==0)throw new IOException("PIPE_DISCONNECTED");n+=r;}return b;}
  static string Read(Stream p,int timeoutMs=10000){int len=BitConverter.ToInt32(Exact(p,4,timeoutMs),0);if(len<1||len>MaxFrame)throw new IOException("FRAME_SIZE");return new UTF8Encoding(false,true).GetString(Exact(p,len,timeoutMs));}
  static void Write(Stream p,string s){byte[] b=Encoding.UTF8.GetBytes(s);if(b.Length<1||b.Length>MaxFrame)throw new IOException("FRAME_SIZE");byte[] h=BitConverter.GetBytes(b.Length);p.Write(h,0,4);p.Write(b,0,b.Length);p.Flush();}
@@ -53,8 +64,8 @@ class BrowserCompanion : Form {
  Label state=new Label();TextBox preview=new TextBox();Button approve=new Button(),revoke=new Button();
  System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
  BrowserCompanion(string cfg,string nodeExe,string serviceSid){config=Path.GetFullPath(cfg);node=Path.GetFullPath(nodeExe);dir=AppDomain.CurrentDomain.BaseDirectory;service=new SecurityIdentifier(serviceSid);
- // Production uses dedicated per-service SID, never a shared LocalService SID.
- if(!service.Value.StartsWith("S-1-5-80-"))throw new Exception("DEDICATED_SERVICE_SID_REQUIRED");
+ // Current logged-in account only. This is a same-user trust boundary, not a system-service isolation boundary.
+ using(var self=WindowsIdentity.GetCurrent())if(!service.Equals(self.User)||Session()!=1||!Environment.UserInteractive)throw new Exception("INTERACTIVE_USER_SID_REQUIRED");
  if(!File.Exists(config)||!File.Exists(node)||Path.GetFileName(node)!="node.exe")throw new Exception("LOCAL_CONFIG");
  Text="BYL DC Interactive Desktop V1.0 — local approval";ClientSize=new Size(850,570);StartPosition=FormStartPosition.CenterScreen;
  state.SetBounds(16,12,818,48);state.Text="Waiting for signed request";Controls.Add(state);
@@ -75,6 +86,7 @@ class BrowserCompanion : Form {
  if(stopping||current!=null)throw new Exception("LOCAL_BUSY");
  Pins(dir);current=c;approve.Enabled=false;revoke.Enabled=false;preview.Clear();state.Text="Verifying signed request";
  var psi=new ProcessStartInfo(node,"\""+Path.Combine(dir,"browser-approved-runtime.mjs")+"\" \""+config+"\""){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=new UTF8Encoding(false,true),StandardErrorEncoding=new UTF8Encoding(false,true),CreateNoWindow=true,WorkingDirectory=dir};
+ psi.EnvironmentVariables.Remove("NODE_OPTIONS");psi.EnvironmentVariables.Remove("NODE_PATH");
  c.Child=new Process{StartInfo=psi,EnableRaisingEvents=true};
  c.Child.OutputDataReceived+=(s,e)=>{if(e.Data!=null&&!stopping)try{string line=e.Data;BeginInvoke(new Action(()=>{if(!stopping&&!c.Closing&&Object.ReferenceEquals(current,c))Receive(c,line);}));}catch{}};
  c.Child.ErrorDataReceived+=(s,e)=>{};
@@ -101,8 +113,7 @@ class BrowserCompanion : Form {
  try{
  var security=new PipeSecurity();security.SetAccessRuleProtection(true,false);
  using(var self=WindowsIdentity.GetCurrent())security.AddAccessRule(new PipeAccessRule(self.User,PipeAccessRights.FullControl,AccessControlType.Allow));
- security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-18"),PipeAccessRights.FullControl,AccessControlType.Allow));
- security.AddAccessRule(new PipeAccessRule(service,PipeAccessRights.ReadWrite|PipeAccessRights.Synchronize,AccessControlType.Allow));
+ // Only the current logged-in user is granted pipe access; signed plans and real local UI approval remain mandatory.
  while(!stopping){
   RequestCycle c=null;
   using(var p=new NamedPipeServerStream(PipeName,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,4096,4096,security)){
@@ -111,8 +122,8 @@ class BrowserCompanion : Form {
     if(stopping)return;
     // Keep an idle listener available. FormClosing disposes it to unblock.
     p.WaitForConnection();if(stopping)return;
-    uint session;if(!GetNamedPipeClientSessionId(p.SafePipeHandle,out session)||session!=0)throw new IOException("PEER_SESSION");
-    if(Read(p)!="BYL_BROWSER_PLAN_V1")throw new IOException("HELLO");bool allowed=false;p.RunAsClient(()=>{using(var i=WindowsIdentity.GetCurrent(true))allowed=i!=null&&HasSid(i,service);});if(!allowed)throw new IOException("PEER_IDENTITY");
+    uint session;if(!GetNamedPipeClientSessionId(p.SafePipeHandle,out session)||session!=1)throw new IOException("PEER_SESSION");
+    if(Read(p)!="BYL_BROWSER_PLAN_V1")throw new IOException("HELLO");bool allowed=false;p.RunAsClient(()=>{using(var i=WindowsIdentity.GetCurrent(true))allowed=i!=null&&i.User.Equals(service);});if(!allowed)throw new IOException("PEER_IDENTITY");
     string envelope=Read(p);if(envelope.Length>32760||envelope.Contains("\r")||envelope.Contains("\n"))throw new IOException("ENVELOPE");
     if(stopping)return;c=new RequestCycle();var local=c;OnUi(()=>BeginCycle(local));if(stopping)return;
     Send(c,"REQUEST|"+envelope);if(!c.Pending.Task.Wait(10000))throw new IOException("PENDING_TIMEOUT");Write(p,c.Pending.Task.Result);
@@ -129,8 +140,8 @@ class BrowserCompanion : Form {
  }
  }catch{OnUi(()=>{approve.Enabled=false;revoke.Enabled=false;state.Text="Local pipe unavailable";});}
  }
- static int Relay(){if(Session()!=0)throw new Exception("RELAY_SESSION");Console.SetIn(new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false));Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false,true)){AutoFlush=true});string envelope=Console.ReadLine();if(String.IsNullOrEmpty(envelope)||envelope.Length>32760)throw new Exception("ENVELOPE");
+ static int Relay(){if(Session()!=1||!Environment.UserInteractive)throw new Exception("RELAY_SESSION");Console.SetIn(new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false));Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false,true)){AutoFlush=true});string envelope=Console.ReadLine();if(String.IsNullOrEmpty(envelope)||envelope.Length>32760)throw new Exception("ENVELOPE");
  using(var p=new NamedPipeClientStream(".",PipeName,PipeAccessRights.ReadWrite,PipeOptions.Asynchronous,TokenImpersonationLevel.Impersonation,HandleInheritability.None)){
- p.Connect(15000);uint s;if(!GetNamedPipeServerSessionId(p.SafePipeHandle,out s)||s!=1)throw new IOException("SERVER_SESSION");Write(p,"BYL_BROWSER_PLAN_V1");Write(p,envelope);Console.WriteLine(Read(p));Console.Out.Flush();Console.WriteLine(Read(p,300000));Console.Out.Flush();return 0;}}
+ p.Connect(15000);uint s;if(!GetNamedPipeServerSessionId(p.SafePipeHandle,out s)||s!=1||!SameUserServer(p.SafePipeHandle))throw new IOException("SERVER_IDENTITY");Write(p,"BYL_BROWSER_PLAN_V1");Write(p,envelope);Console.WriteLine(Read(p));Console.Out.Flush();Console.WriteLine(Read(p,300000));Console.Out.Flush();return 0;}}
  [STAThread]static int Main(string[] a){try{if(a.Length==1&&a[0]=="--relay")return Relay();if(a.Length!=4||a[0]!="--companion"||Session()!=1||!Environment.UserInteractive)return 3;Application.EnableVisualStyles();Application.Run(new BrowserCompanion(a[1],a[2],a[3]));return 0;}catch{Console.Error.WriteLine("BROWSER_COMPANION_DENIED");return 1;}}
 }

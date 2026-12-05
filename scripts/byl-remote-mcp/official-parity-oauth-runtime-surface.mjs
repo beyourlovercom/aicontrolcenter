@@ -49,6 +49,7 @@ export function createCredentialFreeOAuthToolSurface({
   throw Error('DEVICE_LIVE_STATUS_FLAG_INVALID');
  if(![undefined,'0','1'].includes(env?.BYL_MCP_BROWSER_MVP_ENABLED))throw Error('BROWSER_MVP_FLAG_INVALID');
  const browserEnabled=env?.BYL_MCP_BROWSER_MVP_ENABLED==='1';
+ if(browserEnabled&&env?.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED!=='1')throw Error('BROWSER_MVP_DISCOVERY_REQUIRED');
  const browserSubmit=browserEnabled?createBrowserPlanSubmitter({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,resolveScope:browserPlanBindings?.resolveScope,signingKey:browserPlanBindings?.signingKey,verifyPendingReceipt:browserPlanBindings?.verifyPendingReceipt,agentCall}):null;
  const browserQuery=browserEnabled?createBrowserPlanQuery({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,agentCall,receiptPublicKey:browserPlanBindings?.receiptPublicKey}):null;
  const liveStatusEnabled=env?.BYL_MCP_DEVICE_LIVE_STATUS_ENABLED==='1';
@@ -90,8 +91,20 @@ export function createCredentialFreeOAuthToolSurface({
    return reply(await agentGet(id,'/v1/tools'));
   if(!legacyOperatorVisible||principal.canOperate!==true)return reply({tools:[]});
   const agentReply=await agentGet(id,'/v1/tools');
-  return reply(filterDiscoveredAgentTools({agentReply,principal,deviceId:id,
-   listAuthorizedRemoteToolNames}));
+  const discovered=filterDiscoveredAgentTools({agentReply,principal,deviceId:id,
+   listAuthorizedRemoteToolNames});
+  if(browserEnabled&&id==='007windows'&&principal.kind==='cloudflare-access'&&
+     /^[a-f0-9]{64}$/.test(principal.subjectHash||'')){
+   const names=new Set(listAuthorizedRemoteToolNames(principal,id));
+   const entries=[
+    {name:BROWSER_PLAN_TOOL,description:'Submit locally approved scoped plan of desktop_status, desktop_screenshot, browser_list_tabs, browser_navigate, browser_click, browser_type, browser_upload_file, browser_get_page, browser_wait. Requires planId and operations; PENDING is not execution.'},
+    {name:BROWSER_PLAN_STATUS,description:'Get the signed result of your exact browser plan (requestId).'},
+    {name:BROWSER_PLAN_CANCEL,description:'Request cancellation of your exact browser plan (requestId).'}
+   ];
+   discovered.tools=discovered.tools.filter(t=>!isBrowserReservedName(t.name));
+   for(const entry of entries)if(names.has(entry.name))discovered.tools.push(entry);
+  }
+  return reply(discovered);
  });
  if(legacyOperatorVisible)server.registerTool('remote_call',{
   description:'Call an allowed Desktop Commander tool on a selected device.',
