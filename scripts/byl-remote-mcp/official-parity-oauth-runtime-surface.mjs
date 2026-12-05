@@ -90,8 +90,20 @@ export function createCredentialFreeOAuthToolSurface({
    return reply(await agentGet(id,'/v1/tools'));
   if(!legacyOperatorVisible||principal.canOperate!==true)return reply({tools:[]});
   const agentReply=await agentGet(id,'/v1/tools');
-  return reply(filterDiscoveredAgentTools({agentReply,principal,deviceId:id,
-   listAuthorizedRemoteToolNames}));
+  const discovered=filterDiscoveredAgentTools({agentReply,principal,deviceId:id,
+   listAuthorizedRemoteToolNames});
+  if(browserEnabled&&id==='007windows'&&principal.kind==='cloudflare-access'&&
+     /^[a-f0-9]{64}$/.test(principal.subjectHash||'')){
+   const names=new Set(listAuthorizedRemoteToolNames(principal,id));
+   const entries=[
+    {name:BROWSER_PLAN_TOOL,description:'Submit locally approved scoped plan of desktop_status, desktop_screenshot, browser_list_tabs, browser_navigate, browser_click, browser_type, browser_upload_file, browser_get_page, browser_wait. Requires planId and operations; PENDING is not execution.'},
+    {name:BROWSER_PLAN_STATUS,description:'Get the signed result of your exact browser plan (requestId).'},
+    {name:BROWSER_PLAN_CANCEL,description:'Request cancellation of your exact browser plan (requestId).'}
+   ];
+   discovered.tools=discovered.tools.filter(t=>!isBrowserReservedName(t.name));
+   for(const entry of entries)if(names.has(entry.name))discovered.tools.push(entry);
+  }
+  return reply(discovered);
  });
  if(legacyOperatorVisible)server.registerTool('remote_call',{
   description:'Call an allowed Desktop Commander tool on a selected device.',

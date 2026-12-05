@@ -31,3 +31,20 @@ test('wrong device, client-supplied identity and direct tool denied before deleg
 test('internal/read-only, denied operation and unavailable audit never delegate',async()=>{for(const opt of [{principal:{kind:'internal',canOperate:true}},{principal:{kind:'cloudflare-access',canOperate:false,subjectHash:'a'.repeat(64)}},{denyTool:'browser_upload_file'},{auditOK:false}]){const f=fixture(opt);await withClient(f,async c=>{assert.equal((await call(c,request(f))).isError,true);assert.equal(f.calls.length,0);});}});
 test('unverified receipt is not reported as approval or pending success',async()=>{const f=fixture({badReceipt:true});await withClient(f,async c=>{assert.equal((await call(c,request(f))).isError,true);assert.equal(f.calls.length,1);});});
 test('feature on requires trusted dependencies at construction',()=>{const f=fixture();delete f.input.browserPlanBindings;assert.throws(()=>createCredentialFreeOAuthToolSurface(f.input),/BROWSER_MVP_BINDINGS_REQUIRED/);});
+
+test('current-user mode discovers only authorized plan wrappers, never native internal names',async()=>{
+ for(const option of [{enabled:true},{enabled:false},{principal:{kind:'internal',canOperate:true}},{principal:{kind:'cloudflare-access',canOperate:false,subjectHash:'a'.repeat(64)}}]){
+  const f=fixture(option);f.input.env.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED='1';
+  f.input.agentGet=async()=>({tools:[{name:'read_file'},{name:'desktop_submit_signed_plan'}]});
+  f.input.listAuthorizedRemoteToolNames=()=>['read_file','desktop_execute_plan','desktop_plan_status','desktop_plan_cancel'];
+  await withClient(f,async c=>{
+   const r=await c.callTool({name:'remote_list_tools',arguments:{deviceId:'007windows'}});
+   const names=JSON.parse(r.content[0].text).tools.map(t=>t.name);
+   if(option.principal?.kind==='internal'){assert.deepEqual(names,['read_file','desktop_submit_signed_plan']);return;}
+   if(option.principal?.canOperate===false){assert.deepEqual(names,[]);return;}
+   assert.deepEqual(names,option.enabled===false?['read_file']:['read_file','desktop_execute_plan','desktop_plan_status','desktop_plan_cancel']);
+   const other=await c.callTool({name:'remote_list_tools',arguments:{deviceId:'windows'}});
+   assert.deepEqual(JSON.parse(other.content[0].text).tools.map(t=>t.name),['read_file']);
+  });
+ }
+});
