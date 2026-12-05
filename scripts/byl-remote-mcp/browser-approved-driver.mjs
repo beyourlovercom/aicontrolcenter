@@ -10,11 +10,54 @@ import {prepareLocalBrowserManifest} from './browser-approved-device.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const denied=()=>{throw Error('LOCAL_BROWSER_SCOPE_DENIED');};
 // Listen before selecting files; never equate chooser acceptance with upload success.
+// Classic media-new.php receives a numeric attachment ID, then renders the
+// server-provided attachment details (filename + edit link) in #media-items.
+export function readWordPressMediaRows(rows,origin){
+ const matches=[];
+ for(const row of rows){
+  if(row.closest('.media-item')?.querySelector('.error-div,.notice-error'))continue;
+  const filename=row.querySelector('.media-list-subtitle')?.textContent?.trim(),href=row.querySelector('a.edit-attachment')?.getAttribute('href');
+  if(!filename||!href)continue;
+  try{const u=new URL(href,origin),post=u.searchParams.get('post');
+   if(u.origin!==origin||u.pathname!=='/wp-admin/post.php'||u.searchParams.get('action')!=='edit'||!/^[1-9]\d*$/.test(post||''))continue;
+   const id=Number(post);if(Number.isSafeInteger(id))matches.push({filename,id});
+  }catch{}
+ }
+ return matches;
+}
 export function watchWordPressMedia(page,{origin,expected,timeoutMs,active}){
- const found=new Map();let stopped=false;
- const response=async r=>{try{if(stopped||!active())return;const u=new URL(r.url());if(u.origin!==origin||u.pathname!=='/wp-admin/async-upload.php'||r.request().method()!=='POST'||!r.ok())return;const size=Number(r.headers()['content-length']||0);if(size>262144)return;const text=await r.text();if(stopped||!active()||text.length>262144)return;const j=JSON.parse(text),d=j?.data;if(j?.success!==true||!Number.isSafeInteger(d?.id)||d.id<=0||!expected.includes(d?.filename))return;if([...found.values()].includes(d.id)&&found.get(d.filename)!==d.id)return;found.set(d.filename,d.id);}catch{}};
+ const found=new Map(),numericIds=new Set();let stopped=false,conflict=false;
+ function accept(filename,id){
+  if(!expected.includes(filename)||!Number.isSafeInteger(id)||id<=0)return;
+  if(found.has(filename)&&found.get(filename)!==id){conflict=true;return;}
+  if([...found.values()].includes(id)&&found.get(filename)!==id)return;
+  found.set(filename,id);
+ }
+ const response=async r=>{try{
+  if(stopped||!active())return;const u=new URL(r.url());
+  if(u.origin!==origin||u.pathname!=='/wp-admin/async-upload.php'||r.request().method()!=='POST'||!r.ok())return;
+  const size=Number(r.headers()['content-length']||0);if(size>262144)return;
+  const text=await r.text();if(stopped||!active()||text.length>262144)return;
+  const body=text.trim();
+  if(/^[1-9]\d*$/.test(body)){const id=Number(body);if(Number.isSafeInteger(id)&&numericIds.size<32)numericIds.add(id);return;}
+  const j=JSON.parse(body),d=j?.data;if(j?.success===true)accept(d?.filename,d?.id);
+ }catch{}};
  page.on('response',response);
- return {async wait(){const end=performance.now()+timeoutMs;while(performance.now()<end){if(!active())denied();if(expected.every(n=>found.has(n)))return expected.map(filename=>({filename,id:found.get(filename)}));await new Promise(r=>setTimeout(r,100));}throw Error('LOCAL_BROWSER_UPLOAD_UNCONFIRMED');},close(){stopped=true;page.off('response',response);}};
+ return {async wait(){
+  const end=performance.now()+timeoutMs;
+  while(performance.now()<end){
+   if(stopped||!active())denied();
+   if(numericIds.size){
+    const rows=await page.$$eval('#media-items .media-item .filename.new',readWordPressMediaRows,origin);
+    if(stopped||!active())denied();
+    for(const row of rows)if(numericIds.has(row.id))accept(row.filename,row.id);
+   }
+   if(conflict)throw Error('LOCAL_BROWSER_UPLOAD_CONFLICT');
+   if(expected.every(n=>found.has(n)))return expected.map(filename=>({filename,id:found.get(filename)}));
+   await new Promise(r=>setTimeout(r,100));
+  }
+  throw Error('LOCAL_BROWSER_UPLOAD_UNCONFIRMED');
+ },close(){stopped=true;page.off('response',response);}};
 }
 export async function createScopedBrowserDriver({manifest,page,browser,fileRoot,signal,active}={}){
  const {manifest:m}=prepareLocalBrowserManifest(manifest);

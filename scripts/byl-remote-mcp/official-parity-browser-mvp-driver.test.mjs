@@ -4,7 +4,7 @@ import {mkdtemp,writeFile,rm,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
-import {createScopedBrowserDriver,watchWordPressMedia} from './browser-approved-driver.mjs';
+import {createScopedBrowserDriver,watchWordPressMedia,readWordPressMediaRows} from './browser-approved-driver.mjs';
 const target='https://example.test/approved';
 async function setup(t,{multiple=true,revokeOnClick=false,kind='button'}={}){
  const root=await realpath(await mkdtemp(join(tmpdir(),'byl-approved-chooser-')));
@@ -33,4 +33,40 @@ test('server acknowledgement requires every exact filename and distinct attachme
 });
 test('unconfirmed or revoked upload does not produce success',async()=>{
  let active=true;const page={on(){},off(){}};const w=watchWordPressMedia(page,{origin:'https://example.test',expected:['one.jpg'],timeoutMs:120,active:()=>active});try{await assert.rejects(w.wait(),/UPLOAD_UNCONFIRMED/);active=false;await assert.rejects(w.wait(),/SCOPE_DENIED/);}finally{w.close();}
+});
+
+function mediaRow(filename,href,error=false){
+ return {closest:()=>({querySelector:()=>error?{}:null}),querySelector:s=>s==='.media-list-subtitle'?{textContent:filename}:s==='a.edit-attachment'?{getAttribute:()=>href}:null};
+}
+test('classic media-new response: positive attachment ID must match server-rendered exact file and edit link',async()=>{
+ const origin='https://example.test',expected=['one.jpg','two.jpg'];
+ const link=id=>'/wp-admin/post.php?post='+id+'&action=edit';
+ let rows=[mediaRow('one.jpg',link(91)),mediaRow('two.jpg',link(92))];
+ const handlers=new Map(),page={on:(n,f)=>handlers.set(n,f),off:(n,f)=>handlers.delete(n),$$eval:async(selector,extract,o)=>{assert.equal(selector,'#media-items .media-item .filename.new');return extract(rows,o);}};
+ const w=watchWordPressMedia(page,{origin,expected,timeoutMs:1000,active:()=>true});
+ const emit=(body,url=origin+'/wp-admin/async-upload.php',method='POST',ok=true)=>handlers.get('response')({url:()=>url,request:()=>({method:()=>method}),ok:()=>ok,headers:()=>({}),text:async()=>body});
+ try{
+  await emit('91');await emit('92',origin+'/wp-admin/async-upload.php','GET');await emit('92','https://other.test/wp-admin/async-upload.php');await emit('92',origin+'/wp-admin/async-upload.php','POST',false);
+  let done=false;const result=w.wait().then(x=>{done=true;return x;});await new Promise(r=>setTimeout(r,150));assert.equal(done,false);
+  await emit('92');rows=[mediaRow('one.jpg',link(91)),mediaRow('two.jpg',link(92))];assert.deepEqual(await result,[{filename:'one.jpg',id:91},{filename:'two.jpg',id:92}]);
+ }finally{w.close();}
+});
+test('classic result rejects unrelated rows, error markup, zero and unsafe attachment IDs',async()=>{
+ const origin='https://example.test';
+ assert.deepEqual(readWordPressMediaRows([
+  mediaRow('one.jpg','https://other.test/wp-admin/post.php?post=7&action=edit'),
+  mediaRow('one.jpg','/wp-admin/post.php?post=7&action=trash'),
+  mediaRow('one.jpg','/wp-admin/post.php?post=0&action=edit'),
+  mediaRow('one.jpg','/wp-admin/post.php?post=9007199254740993&action=edit'),
+  mediaRow('one.jpg','/wp-admin/post.php?post=7&action=edit',true),
+  mediaRow('one.jpg','/wp-admin/post.php?post=8&action=edit'),
+ ],origin),[{filename:'one.jpg',id:8}]);
+ const handlers=new Map(),page={on:(n,f)=>handlers.set(n,f),off:n=>handlers.delete(n),$$eval:async()=>[{filename:'one.jpg',id:8}]};
+ const w=watchWordPressMedia(page,{origin,expected:['one.jpg'],timeoutMs:120,active:()=>true});
+ try{for(const text of ['0','-1','9007199254740993','<p>8</p>','7'])await handlers.get('response')({url:()=>origin+'/wp-admin/async-upload.php',request:()=>({method:()=> 'POST'}),ok:()=>true,headers:()=>({}),text:async()=>text});await assert.rejects(w.wait(),/UPLOAD_UNCONFIRMED/);}finally{w.close();}
+});
+test('conflicting exact filename attachment IDs are not reported as success',async()=>{
+ const origin='https://example.test',handlers=new Map(),page={on:(n,f)=>handlers.set(n,f),off:n=>handlers.delete(n)};
+ const w=watchWordPressMedia(page,{origin,expected:['one.jpg'],timeoutMs:120,active:()=>true});
+ try{for(const id of [1,2])await handlers.get('response')({url:()=>origin+'/wp-admin/async-upload.php',request:()=>({method:()=> 'POST'}),ok:()=>true,headers:()=>({}),text:async()=>JSON.stringify({success:true,data:{filename:'one.jpg',id}})});await assert.rejects(w.wait(),/UPLOAD_CONFLICT/);}finally{w.close();}
 });
