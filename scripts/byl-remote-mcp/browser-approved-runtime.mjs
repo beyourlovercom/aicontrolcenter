@@ -24,10 +24,14 @@ if(!/\\(?:chrome|msedge)\.exe$/i.test(executable))fail();
 const manifest=JSON.parse(readFileSync(file(cfg.manifestFile),'utf8'));
 const publicKey=createPublicKey(readFileSync(file(cfg.gatewayPublicKeyFile)));
 const receiptKey=createPrivateKey(readFileSync(file(cfg.deviceReceiptKeyFile)));
-let unlocked=false,lastReceipt,terminalSent=false,closed=false;
+// The policy file is fixed under the private state directory, absent by default.
+// Re-read on every guard, so deleting, disabling, expiring or changing it revokes.
+const policyPath=join(state,'standing-authorization.json');
+const readStandingPolicy=()=>{try{return JSON.parse(readFileSync(file(policyPath),'utf8'));}catch{return null;}};
+let unlocked=false,lastReceipt,terminalSent=false,closed=false,pendingPolicyId=null;
 const terminal=new Set(['REVOKED','EXPIRED','FAILED','COMPLETED']);
 function finish(receipt,results){if(terminalSent||!receipt)return;terminalSent=true;emit('terminal',{receipt,results:results||[]});}
-const session=createLocalBrowserSession({manifest,publicKey,receiptKey,localUnlocked:()=>unlocked,
+const session=createLocalBrowserSession({manifest,publicKey,receiptKey,localUnlocked:()=>unlocked,readStandingPolicy,
  audit:r=>{durable(join(state,'audit.jsonl'),JSON.stringify(r)+'\n','a');lastReceipt=r;return true;},
  acceptOnce:(id,digest)=>{durable(join(state,'accepted-'+id),digest,'wx');return true;},
  consumeOnce:(id,digest)=>{durable(join(state,'used-'+id),digest,'wx');return true;},
@@ -37,14 +41,18 @@ const session=createLocalBrowserSession({manifest,publicKey,receiptKey,localUnlo
   try{if(!active()||signal.aborted)throw Error('LOCAL_BROWSER_AUTH_LOST');const pages=await browser.pages();if(pages.length!==1||pages[0].url()!=='about:blank')throw Error('DEDICATED_PROFILE_NOT_BLANK');return await createScopedBrowserDriver({manifest,page:pages[0],browser,fileRoot:files,signal,active});}
   catch(e){await browser.close().catch(()=>{});throw e;}
  }});
-function revoke(){unlocked=false;try{const r=session.ingress.disconnect();if(r)finish(r);}catch{emit('fatal','LOCAL_BROWSER_REVOKE_FAILED');}}
+function revoke(){unlocked=false;pendingPolicyId=null;try{const r=session.ingress.disconnect();if(r)finish(r);}catch{emit('fatal','LOCAL_BROWSER_REVOKE_FAILED');}}
+function run(id,policy){
+ const result=policy?session.local.authorizePolicy(id):session.local.approve(id);
+ result.then(r=>finish(r.receipt,r.results)).catch(()=>{if(lastReceipt&&terminal.has(lastReceipt.body.event))finish(lastReceipt);else{revoke();emit('fatal','LOCAL_BROWSER_ACTION_FAILED');}});
+}
 const input=createInterface({input:process.stdin,crlfDelay:Infinity});
 input.on('line',line=>{try{
  if(closed||Buffer.byteLength(line)>32768)throw Error('LOCAL_FRAME');
- if(line.startsWith('REQUEST|')){const receipt=session.ingress.submit(JSON.parse(line.slice(8)));emit('pending',{receipt,preview:session.local.preview()});return;}
- if(line==='HEARTBEAT'){unlocked=true;session.local.heartbeat();return;}
+ if(line.startsWith('REQUEST|')){const receipt=session.ingress.submit(JSON.parse(line.slice(8)));const preview=session.local.preview();if(preview.authorizationMode==='standing-policy')pendingPolicyId=preview.id;emit('pending',{receipt,preview});return;}
+ if(line==='HEARTBEAT'){unlocked=true;session.local.heartbeat();if(pendingPolicyId){const id=pendingPolicyId;pendingPolicyId=null;run(id,true);}return;}
  if(line==='LOCK'||line==='REVOKE'||line==='PIPE_LOST'){revoke();return;}
- if(line.startsWith('APPROVE|')){session.local.approve(line.slice(8)).then(r=>finish(r.receipt,r.results)).catch(()=>{if(lastReceipt&&terminal.has(lastReceipt.body.event))finish(lastReceipt);else{revoke();emit('fatal','LOCAL_BROWSER_ACTION_FAILED');}});return;}
+ if(line.startsWith('APPROVE|')){if(pendingPolicyId)throw Error('LOCAL_BROWSER_POLICY_PENDING');run(line.slice(8),false);return;}
  throw Error('LOCAL_FRAME');
  }catch{revoke();emit('fatal','LOCAL_BROWSER_REQUEST_DENIED');}});
 const timer=setInterval(()=>{try{session.local.tick();if(lastReceipt&&terminal.has(lastReceipt.body.event)&&lastReceipt.body.event!=='COMPLETED')finish(lastReceipt);}catch{revoke();emit('fatal','LOCAL_BROWSER_TICK_FAILED');}},250);
