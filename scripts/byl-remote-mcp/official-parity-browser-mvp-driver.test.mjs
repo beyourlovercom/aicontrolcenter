@@ -4,7 +4,7 @@ import {mkdtemp,writeFile,rm,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
-import {createScopedBrowserDriver} from './browser-approved-driver.mjs';
+import {createScopedBrowserDriver,watchWordPressMedia} from './browser-approved-driver.mjs';
 const target='https://example.test/approved';
 async function setup(t,{multiple=true,revokeOnClick=false,kind='button'}={}){
  const root=await realpath(await mkdtemp(join(tmpdir(),'byl-approved-chooser-')));
@@ -23,3 +23,14 @@ test('revocation before chooser acceptance closes selection without uploading',a
 test('single-file chooser denies multi-file plan without selection',async t=>{const f=await setup(t,{multiple:false});await assert.rejects(f.upload,/LOCAL_BROWSER_SCOPE_DENIED/);assert.deepEqual(f.counts().accepted,[]);assert.equal(f.counts().cancelled,1);});
 test('changed staged file denied before clicking uploader',async t=>{const f=await setup(t);await writeFile(join(f.root,'one.jpg'),'changed');await assert.rejects(f.upload,/LOCAL_BROWSER_SCOPE_DENIED/);assert.equal(f.counts().clicked,0);});
 test('existing direct file-input selection still works',async t=>{const f=await setup(t,{kind:'input'});const r=await f.upload();assert.equal(r.selectionMethod,'input');assert.equal(r.serverUploadVerified,false);assert.equal(f.counts().clicked,0);assert.equal(f.counts().accepted.length,2);});
+
+test('server acknowledgement requires every exact filename and distinct attachment ID',async()=>{
+ const handlers=new Map(),page={on:(n,f)=>handlers.set(n,f),off:(n,f)=>{assert.equal(handlers.get(n),f);handlers.delete(n);}};
+ const origin='https://example.test',expected=['one.jpg','two.jpg'];
+ const watcher=watchWordPressMedia(page,{origin,expected,timeoutMs:1000,active:()=>true});
+ const emit=(filename,id,success=true,url=origin+'/wp-admin/async-upload.php')=>handlers.get('response')({url:()=>url,request:()=>({method:()=> 'POST'}),ok:()=>true,headers:()=>({}),text:async()=>JSON.stringify({success,data:{filename,id}})});
+ try{await emit('one.jpg',7);await emit('two.jpg',7);await emit('two.jpg',8,false);await emit('two.jpg',8,true,'https://other.test/wp-admin/async-upload.php');let complete=false;const pending=watcher.wait().then(r=>{complete=true;return r;});await new Promise(r=>setTimeout(r,150));assert.equal(complete,false);await emit('two.jpg',8);assert.deepEqual(await pending,[{filename:'one.jpg',id:7},{filename:'two.jpg',id:8}]);}finally{watcher.close();}assert.equal(handlers.size,0);
+});
+test('unconfirmed or revoked upload does not produce success',async()=>{
+ let active=true;const page={on(){},off(){}};const w=watchWordPressMedia(page,{origin:'https://example.test',expected:['one.jpg'],timeoutMs:120,active:()=>active});try{await assert.rejects(w.wait(),/UPLOAD_UNCONFIRMED/);active=false;await assert.rejects(w.wait(),/SCOPE_DENIED/);}finally{w.close();}
+});

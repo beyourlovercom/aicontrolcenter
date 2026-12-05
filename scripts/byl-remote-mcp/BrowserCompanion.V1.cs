@@ -34,8 +34,8 @@ class BrowserCompanion : Form {
  static void Pin(string dir,string name,string expected){using(var h=SHA256.Create())using(var f=File.OpenRead(Path.Combine(dir,name)))if(BitConverter.ToString(h.ComputeHash(f)).Replace("-","")!=expected)throw new Exception("SOURCE_HASH");}
  static void Pins(string dir){
  Pin(dir,"browser-approved-runtime.mjs","D37090BED875D7054521AF53997E55587CA72673E937DE921E5884743E4017D5");
- Pin(dir,"browser-approved-device.mjs","6161457C92F900C312A160B9AE4EFA81B91F3E3A5A0F3B220DCE8A5B69B62B00");
- Pin(dir,"browser-approved-driver.mjs","72300A243B51424D0723DF94D7D239ED122B69D0E9BFBFE00EC80F145094539B");
+ Pin(dir,"browser-approved-device.mjs","C7BE44B28E5B3C96448D028937628592F017FB7A010B1622AEEBEB0C7B2623EF");
+ Pin(dir,"browser-approved-driver.mjs","A33FD37C0663F32A5AD01556F54529CE7388B4107678BD688709134E5831CA39");
  Pin(dir,"browser-approved-submit.mjs","68911C78DE7B2FC52A1EC722040480C89826326906BE0D90535882BCD57F6AD1");
  Pin(dir,"browser-approved-plan.mjs","ED5870DBF24105CCBDB9ED6D0C1C9F3CAEEBCC5AE2BD1D09867BEE30361C00AE");
  Pin(dir,"package-lock.json","2788097AB4111D6FE22F4C8BBC1821B0ADD097DE9A0739868A664DA7A33CBA2E");
@@ -74,7 +74,7 @@ class BrowserCompanion : Form {
  void BeginCycle(RequestCycle c){
  if(stopping||current!=null)throw new Exception("LOCAL_BUSY");
  Pins(dir);current=c;approve.Enabled=false;revoke.Enabled=false;preview.Clear();state.Text="Verifying signed request";
- var psi=new ProcessStartInfo(node,"\""+Path.Combine(dir,"browser-approved-runtime.mjs")+"\" \""+config+"\""){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true,WorkingDirectory=dir};
+ var psi=new ProcessStartInfo(node,"\""+Path.Combine(dir,"browser-approved-runtime.mjs")+"\" \""+config+"\""){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=new UTF8Encoding(false,true),StandardErrorEncoding=new UTF8Encoding(false,true),CreateNoWindow=true,WorkingDirectory=dir};
  c.Child=new Process{StartInfo=psi,EnableRaisingEvents=true};
  c.Child.OutputDataReceived+=(s,e)=>{if(e.Data!=null&&!stopping)try{string line=e.Data;BeginInvoke(new Action(()=>{if(!stopping&&!c.Closing&&Object.ReferenceEquals(current,c))Receive(c,line);}));}catch{}};
  c.Child.ErrorDataReceived+=(s,e)=>{};
@@ -129,7 +129,7 @@ class BrowserCompanion : Form {
  }
  }catch{OnUi(()=>{approve.Enabled=false;revoke.Enabled=false;state.Text="Local pipe unavailable";});}
  }
- static int Relay(){if(Session()!=0)throw new Exception("RELAY_SESSION");string envelope=Console.ReadLine();if(String.IsNullOrEmpty(envelope)||envelope.Length>32760)throw new Exception("ENVELOPE");
+ static int Relay(){if(Session()!=0)throw new Exception("RELAY_SESSION");Console.SetIn(new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false));Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false,true)){AutoFlush=true});string envelope=Console.ReadLine();if(String.IsNullOrEmpty(envelope)||envelope.Length>32760)throw new Exception("ENVELOPE");
  using(var p=new NamedPipeClientStream(".",PipeName,PipeAccessRights.ReadWrite,PipeOptions.Asynchronous,TokenImpersonationLevel.Impersonation,HandleInheritability.None)){
  p.Connect(15000);uint s;if(!GetNamedPipeServerSessionId(p.SafePipeHandle,out s)||s!=1)throw new IOException("SERVER_SESSION");Write(p,"BYL_BROWSER_PLAN_V1");Write(p,envelope);Console.WriteLine(Read(p));Console.Out.Flush();Console.WriteLine(Read(p,300000));Console.Out.Flush();return 0;}}
  [STAThread]static int Main(string[] a){try{if(a.Length==1&&a[0]=="--relay")return Relay();if(a.Length!=4||a[0]!="--companion"||Session()!=1||!Environment.UserInteractive)return 3;Application.EnableVisualStyles();Application.Run(new BrowserCompanion(a[1],a[2],a[3]));return 0;}catch{Console.Error.WriteLine("BROWSER_COMPANION_DENIED");return 1;}}

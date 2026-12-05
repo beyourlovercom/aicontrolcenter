@@ -19,7 +19,8 @@ function stable(v){if(Array.isArray(v))return v.map(stable);if(plain(v))return O
 function checkMap(v,fn){if(!plain(v)||Object.keys(v).length>64||Object.entries(v).some(([k,x])=>!id(k)||!fn(x)))deny();}
 export function prepareLocalBrowserManifest(raw){
  const m=clone(raw);
- if(!exact(m,['planId','pageId','targets','elements','texts','files','conditions'])||!id(m.planId)||!id(m.pageId))deny();
+ const required=['planId','pageId','targets','elements','texts','files','conditions'];
+ if(!exact(m,Object.hasOwn(m,'uploadConfirmation')?[...required,'uploadConfirmation']:required)||!id(m.planId)||!id(m.pageId))deny();
  checkMap(m.targets,v=>{try{const u=new URL(v);return typeof v==='string'&&v.length<=2048&&u.protocol==='https:'&&u.href===v&&!u.username&&!u.password&&!u.search&&!u.hash&&!/%2f|%5c/i.test(u.pathname);}catch{return false;}});
  if(!Object.keys(m.targets).length||new Set(Object.values(m.targets).map(v=>new URL(v).origin)).size!==1)deny();
  if(!exact(m.elements,['browser_click','browser_type','browser_upload_file']))deny();
@@ -28,12 +29,13 @@ export function prepareLocalBrowserManifest(raw){
  checkMap(m.files,v=>exact(v,['name','sha256','size'])&&typeof v.name==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.(png|jpe?g|webp)$/i.test(v.name)&&sha(v.sha256)&&Number.isSafeInteger(v.size)&&v.size>0&&v.size<=10*1024*1024);
  if(new Set(Object.values(m.files).map(v=>v.name.toLowerCase())).size!==Object.keys(m.files).length)deny();
  checkMap(m.conditions,v=>exact(v,['selector','text'])&&selector(v.selector)&&typeof v.text==='string'&&v.text.length<=256&&!/[\x00-\x1f\x7f]/.test(v.text));
+ if(Object.hasOwn(m,'uploadConfirmation')){const u=m.uploadConfirmation;if(!exact(u,['mode','elementId','timeoutMs'])||u.mode!=='wordpress-media'||!id(u.elementId)||!Object.hasOwn(m.elements.browser_upload_file,u.elementId)||!Number.isInteger(u.timeoutMs)||u.timeoutMs<1000||u.timeoutMs>60000||Object.values(m.targets).some(v=>new URL(v).pathname!=='/wp-admin/media-new.php'))deny();}
  const resourceDigest=hash(JSON.stringify(stable(m)));
  const scope={device:'007windows',planId:m.planId,resourceDigest,tools:[...BROWSER_TOOLS],pages:[m.pageId],targets:m.targets,elements:Object.fromEntries(Object.entries(m.elements).map(([k,v])=>[k,Object.keys(v)])),texts:Object.keys(m.texts),files:Object.keys(m.files),conditions:Object.keys(m.conditions)};
  return {manifest:m,scope};
 }
 export function localPlanPreview(envelope,manifest){
- return envelope.body.operations.map(({name,arguments:a})=>({name,pageId:a.pageId, target:a.targetId?manifest.targets[a.targetId]:undefined,element:a.elementId?manifest.elements[name]?.[a.elementId]:undefined,text:a.textId?manifest.texts[a.textId]:undefined,files:a.fileIds?.map(k=>manifest.files[k]),condition:a.conditionId?manifest.conditions[a.conditionId]:undefined,timeoutMs:a.timeoutMs}));
+ return envelope.body.operations.map(({name,arguments:a})=>({name,pageId:a.pageId, target:a.targetId?manifest.targets[a.targetId]:undefined,element:a.elementId?manifest.elements[name]?.[a.elementId]:undefined,text:a.textId?manifest.texts[a.textId]:undefined,files:a.fileIds?.map(k=>manifest.files[k]),uploadConfirmation:name==='browser_upload_file'?manifest.uploadConfirmation:undefined,condition:a.conditionId?manifest.conditions[a.conditionId]:undefined,timeoutMs:a.timeoutMs}));
 }
 export function createLocalBrowserSession({manifest,publicKey,receiptKey,audit,acceptOnce,consumeOnce,openDriver,localUnlocked,clock=Date.now,monotonic=()=>performance.now()}={}){
  if([audit,acceptOnce,consumeOnce,openDriver,localUnlocked,clock,monotonic].some(f=>typeof f!=='function')||receiptKey?.type!=='private'||receiptKey.asymmetricKeyType!=='ed25519')throw Error('LOCAL_BROWSER_BINDINGS_REQUIRED');
