@@ -46,8 +46,19 @@ export async function createScopedBrowserDriver({manifest,page,browser,fileRoot,
    const allowedInput=await page.$eval(s,el=>el instanceof HTMLTextAreaElement||(el instanceof HTMLInputElement&&['text','search','email','url','tel'].includes(el.type)));if(!allowedInput)denied();
    checkPage();await page.click(s,{clickCount:3});await page.keyboard.press('Backspace');if(t)await page.type(s,t);checkPage();
    if(await page.$eval(s,el=>el.value)!==t)denied();return {ok:true};}
-  if(op.name==='browser_upload_file'){const s=need(op.name,a.elementId),paths=await approvedFiles(a.fileIds);checkPage();const el=await page.$(s);if(!el)denied();const fileInput=await page.$eval(s,(el,count)=>el instanceof HTMLInputElement&&el.type==='file'&&(el.multiple||count===1),paths.length);if(!fileInput)denied();
-   await el.uploadFile(...paths);checkPage();const names=await page.$eval(s,el=>Array.from(el.files,f=>f.name));if(names.length!==paths.length||names.some((n,i)=>n!==m.files[a.fileIds[i]].name))denied();return {ok:true,selectedFiles:names,serverUploadVerified:false};}
+  if(op.name==='browser_upload_file'){
+   const s=need(op.name,a.elementId),paths=await approvedFiles(a.fileIds),expected=a.fileIds.map(id=>m.files[id].name);checkPage();const el=await page.$(s);if(!el)denied();
+   const kind=await page.$eval(s,(el,count)=>{if(el instanceof HTMLInputElement&&el.type==='file'&&(el.multiple||count===1))return 'input';if((el instanceof HTMLButtonElement||(el instanceof HTMLInputElement&&el.type==='button'))&&!el.disabled)return 'button';return 'denied';},paths.length);
+   checkPage();
+   if(kind==='input'){await el.uploadFile(...paths);checkPage();const names=await page.$eval(s,el=>Array.from(el.files,f=>f.name));if(names.length!==paths.length||names.some((n,i)=>n!==expected[i]))denied();return {ok:true,selectedFiles:names,selectionMethod:'input',serverUploadVerified:false};}
+   if(kind!=='button')denied();
+   // The approved button may open a hidden file input (e.g. a media uploader).
+   // Intercept only this page's next chooser; never accept an OS dialog or arbitrary path.
+   const [chooser]=await Promise.all([page.waitForFileChooser({timeout:8000}),page.click(s)]);
+   try{checkPage();if(paths.length>1&&!chooser.isMultiple())denied();await chooser.accept(paths);checkPage();}
+   catch(e){await chooser.cancel().catch(()=>{});throw e;}
+   return {ok:true,selectedFiles:expected,selectionMethod:'file-chooser',serverUploadVerified:false};
+  }
   if(op.name==='browser_wait'){const c=m.conditions[a.conditionId];if(!c||!Number.isInteger(a.timeoutMs)||a.timeoutMs<1||a.timeoutMs>10000)denied();await page.waitForFunction((s,t)=>document.querySelector(s)?.textContent===t,{timeout:a.timeoutMs},c.selector,c.text);checkPage();return {ok:true};}
   if(op.name==='browser_get_page'){const title=(await page.title()).slice(0,200),text=await page.$eval('body',el=>el.innerText.slice(0,4096));checkPage();return {ok:true,title,text};}
   if(op.name==='desktop_screenshot'){let image=Buffer.from(await page.screenshot({type:'png'})),mimeType='image/png';if(image.length>30000){image=Buffer.from(await page.screenshot({type:'jpeg',quality:35}));mimeType='image/jpeg';}checkPage();if(image.length<1||image.length>30000)denied();return {ok:true,mimeType,data:image.toString('base64'),sha256:sha(image)};}
