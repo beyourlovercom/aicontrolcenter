@@ -15,7 +15,7 @@ import {filterDiscoveredAgentTools} from './official-parity-operator-tool-discov
 import {BROWSER_PLAN_TOOL,BROWSER_PLAN_STATUS,BROWSER_PLAN_CANCEL,isBrowserReservedName,isBrowserInternalName,createBrowserPlanSubmitter,createBrowserPlanQuery} from './browser-approved-submit.mjs';
 
 export const CANONICAL_DEVICE_IDS=Object.freeze([
- 'us-macmini','china-mac','windows','007windows'
+ 'us-macmini','china-mac','windows','007windows','pairdoll-windows'
 ]);
 export const CANONICAL_LEGACY_TOOLS=Object.freeze([
  'remote_list_devices','remote_list_tools','remote_call','remote_process_selftest'
@@ -129,7 +129,7 @@ export function createCredentialFreeOAuthToolSurface({
   inputSchema:{deviceId:z.string().min(1).max(64)}
  },async({deviceId})=>{
   const id=safeDevice(deviceId);
-  const command=id==='windows'||id==='007windows'?WINDOWS_HOSTNAME_COMMAND:'hostname';
+  const command=['windows','007windows','pairdoll-windows'].includes(id)?WINDOWS_HOSTNAME_COMMAND:'hostname';
   const out=await agentCall(id,'start_process',{command,timeout_ms:8000});
   return reply(out?.result??out);
  });

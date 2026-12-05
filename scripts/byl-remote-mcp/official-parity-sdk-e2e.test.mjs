@@ -20,7 +20,7 @@ async function fixture({allow=true}={}){
   auditOperation:()=>true,
   authorizeRemoteCall:(_principal,deviceId,name,args)=>{
    if(!allow)throw Error('OPERATOR_DENIED');
-   if(!['us-macmini','china-mac','windows','007windows'].includes(deviceId))
+   if(!['us-macmini','china-mac','windows','007windows','pairdoll-windows'].includes(deviceId))
     throw Error('OPERATOR_DEVICE_DENIED');
    return {name,arguments:args};
   },
@@ -48,7 +48,7 @@ test('real MCP SDK listTools retains four old names, adds only five direct core 
   assert.equal(old.content[0].text,'LEGACY_UNCHANGED');
  }finally{await f.close();}
 });
-test('real SDK accepts bounded four-device read and delegates existing operator policy',async()=>{
+test('real SDK accepts bounded five-device read and delegates existing operator policy',async()=>{
  const f=await fixture();
  try{
   const out=await f.client.callTool({name:'dc_read_file',arguments:{

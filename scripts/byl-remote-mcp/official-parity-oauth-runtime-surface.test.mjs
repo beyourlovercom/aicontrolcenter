@@ -110,6 +110,7 @@ test('legacy existing fixed selftest runs hostname only and refuses unregistered
   for(const [deviceId,command] of [
    ['windows','[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; [System.Net.Dns]::GetHostName()'],
    ['007windows','[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; [System.Net.Dns]::GetHostName()'],
+   ['pairdoll-windows','[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; [System.Net.Dns]::GetHostName()'],
    ['us-macmini','hostname'],
    ['china-mac','hostname']
   ]){
@@ -118,7 +119,7 @@ test('legacy existing fixed selftest runs hostname only and refuses unregistered
    assert.deepEqual(f.seen.at(-1),['call',deviceId,'start_process',{command,timeout_ms:8000}]);
   }
   const error=await s.client.callTool({name:'remote_process_selftest',arguments:{deviceId:'unknown'}});
-  assert.equal(error.isError,true);assert.equal(f.seen.length,4);
+  assert.equal(error.isError,true);assert.equal(f.seen.length,5);
  }finally{await s.close();}
 });
 test('legacy operator denial or audit refusal blocks delegated call',async()=>{
@@ -291,7 +292,7 @@ test('S2 nonoperator sees unknown with no transport calls; internal Bearer retai
   try{
    const out=await s.client.callTool({name:'remote_list_devices',arguments:{}});
    const entries=JSON.parse(out.content[0].text);
-   assert.equal(entries.length,4);
+   assert.equal(entries.length,5);
    assert(entries.every(item=>item.state===(principal.kind==='internal'?'READY':'unknown')));
    assert.equal(queried,0);
   }finally{await s.close();}

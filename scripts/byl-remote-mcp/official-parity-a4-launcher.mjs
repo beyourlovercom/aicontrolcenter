@@ -22,7 +22,7 @@ import {createPrivateKey,createPublicKey} from 'node:crypto';
 import {verifyBrowserReceipt} from './browser-approved-submit.mjs';
 
 const LABEL='com.byl.remote-mcp-oauth-compat';
-const ALLOWED=['us-macmini','china-mac','windows','007windows'];
+const ALLOWED=['us-macmini','china-mac','windows','007windows','pairdoll-windows'];
 function fail(code){throw Error(code);}
 function privateFile(path,{regular=true}={}){
  if(typeof path!=='string'||!isAbsolute(path)||path.length>1024)
@@ -57,7 +57,7 @@ export function parseA4LaunchManifest(value){
   fail('A4_MANIFEST_INVALID');
  if(![v.runtimeDir,v.bearerPath,v.signingKeyPath,v.auditPath].every(isNonblankString)||
     !v.targets||typeof v.targets!=='object'||Array.isArray(v.targets)||
-    Object.keys(v.targets).length!==4||ALLOWED.some(id=>!Object.hasOwn(v.targets,id))||
+    Object.keys(v.targets).length!==ALLOWED.length||ALLOWED.some(id=>!Object.hasOwn(v.targets,id))||
     !Array.isArray(v.allowedHosts)||v.allowedHosts.length<2)
   fail('A4_MANIFEST_INVALID');
  return Object.freeze({...v,targets:Object.freeze({...v.targets}),

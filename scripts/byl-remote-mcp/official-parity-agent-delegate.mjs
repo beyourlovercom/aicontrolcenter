@@ -9,7 +9,7 @@
 const READS=new Set([
  'read_file','list_directory','get_file_info','list_sessions','list_processes'
 ]);
-const IDS=new Set(['us-macmini','china-mac','windows','007windows']);
+const IDS=new Set(['us-macmini','china-mac','windows','007windows','pairdoll-windows']);
 export function createParityAgentDelegate({agentCall,maxOutput=65536}={}){
  if(typeof agentCall!=='function'||!Number.isInteger(maxOutput)||
     maxOutput<1||maxOutput>65536)

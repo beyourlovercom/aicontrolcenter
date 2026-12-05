@@ -55,12 +55,12 @@ test('underlying operation names never supplied by user',async()=>{
  });
  assert.equal(r.isError,true);assert.equal(f.calls.length,0);
 });
-test('directory depth is bounded and all four canonical devices are accepted',async()=>{
- const f=setup();for(const id of ['us-macmini','china-mac','windows','007windows']){
+test('directory depth is bounded and all five canonical devices are accepted',async()=>{
+ const f=setup();for(const id of ['us-macmini','china-mac','windows','007windows','pairdoll-windows']){
   const r=await f.invoke('dc_list_directory',{deviceId:id,path:'/tmp',depth:1});
   assert.equal(r.isError,undefined);
  }
- assert.equal(f.calls.length,4);
+ assert.equal(f.calls.length,5);
  assert.equal((await f.invoke('dc_list_directory',{deviceId:'007windows',path:'/tmp',depth:4})).isError,true);
 });
 test('read-only tool registration rejects unverified or missing OAuth operator',()=>{

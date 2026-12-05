@@ -12,7 +12,7 @@ export const PARITY_READ_NAMES=Object.freeze({
  dc_list_directory:'list_directory',
  dc_get_file_info:'get_file_info'
 });
-const DEVICE_IDS=Object.freeze(['us-macmini','china-mac','windows','007windows']);
+const DEVICE_IDS=Object.freeze(['us-macmini','china-mac','windows','007windows','pairdoll-windows']);
 const READ_NAMES=Object.freeze(Object.keys(PARITY_READ_NAMES));
 const USER_ERROR=new Set([
  'OPERATOR_DENIED','OPERATOR_DEVICE_DENIED','OPERATOR_TOOL_DENIED',
