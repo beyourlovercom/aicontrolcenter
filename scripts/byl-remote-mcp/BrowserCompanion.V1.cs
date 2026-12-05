@@ -1,4 +1,4 @@
-// Windows local-consent host. No remote approval command.
+// Windows local-consent host. Standing authorization is checked only in the signed local engine; no remote approval command.
 using System;
 using System.IO;
 using System.IO.Pipes;
@@ -44,8 +44,8 @@ class BrowserCompanion : Form {
  static Dictionary<string,object> Obj(object v){var d=v as Dictionary<string,object>;if(d==null)throw new Exception("INVALID_MESSAGE");return d;}
  static void Pin(string dir,string name,string expected){using(var h=SHA256.Create())using(var f=File.OpenRead(Path.Combine(dir,name)))if(BitConverter.ToString(h.ComputeHash(f)).Replace("-","")!=expected)throw new Exception("SOURCE_HASH");}
  static void Pins(string dir){
- Pin(dir,"browser-approved-runtime.mjs","D37090BED875D7054521AF53997E55587CA72673E937DE921E5884743E4017D5");
- Pin(dir,"browser-approved-device.mjs","C7BE44B28E5B3C96448D028937628592F017FB7A010B1622AEEBEB0C7B2623EF");
+ Pin(dir,"browser-approved-runtime.mjs","176A8E78E5B9B9993770B88D3F342EBF714A9613D9F53BDA432DFE18022582C1");
+ Pin(dir,"browser-approved-device.mjs","A03C6A91873E58E7CC7B99AC03EC5BA400730A35E9645038F8BD8E23FD3C4863");
  Pin(dir,"browser-approved-driver.mjs","6D319B6D4DC24369DF2CCAE0086769116EAB0ADF58EEA9A2C4D5CC64A26D1184");
  Pin(dir,"browser-approved-submit.mjs","68911C78DE7B2FC52A1EC722040480C89826326906BE0D90535882BCD57F6AD1");
  Pin(dir,"browser-approved-plan.mjs","ED5870DBF24105CCBDB9ED6D0C1C9F3CAEEBCC5AE2BD1D09867BEE30361C00AE");
@@ -94,7 +94,7 @@ class BrowserCompanion : Form {
  c.Child.Start();c.Child.BeginOutputReadLine();c.Child.BeginErrorReadLine();
  }
  void Receive(RequestCycle c,string line){try{if(line.Length>MaxFrame)throw new Exception("FRAME");var msg=Obj(Json.DeserializeObject(line));string kind=(string)msg["kind"];if(kind=="ready")return;
- if(kind=="pending"){if(c.Pending.Task.IsCompleted||c.Approved)throw new Exception("DUPLICATE_PENDING");var value=Obj(msg["value"]);var data=Obj(value["preview"]);c.RequestId=(string)data["id"];var review=new StringBuilder();review.AppendLine("Request: "+c.RequestId);review.AppendLine("Requester: "+(string)data["principalHash"]);var ops=data["plan"] as object[];if(ops==null)throw new Exception("INVALID_PREVIEW");for(int i=0;i<ops.Length;i++)review.AppendLine((i+1)+". "+Json.Serialize(ops[i]));preview.Text=review.ToString();state.Text="Review the exact plan and files before approving. "+c.RequestId;c.Ready=true;revoke.Enabled=true;approve.Enabled=Unlocked();c.Pending.TrySetResult(Json.Serialize(value["receipt"]));return;}
+ if(kind=="pending"){if(c.Pending.Task.IsCompleted||c.Approved)throw new Exception("DUPLICATE_PENDING");var value=Obj(msg["value"]);var data=Obj(value["preview"]);c.RequestId=(string)data["id"];var review=new StringBuilder();review.AppendLine("Request: "+c.RequestId);review.AppendLine("Requester: "+(string)data["principalHash"]);var ops=data["plan"] as object[];if(ops==null)throw new Exception("INVALID_PREVIEW");for(int i=0;i<ops.Length;i++)review.AppendLine((i+1)+". "+Json.Serialize(ops[i]));preview.Text=review.ToString();bool policy=data.ContainsKey("authorizationMode")&&((string)data["authorizationMode"])=="standing-policy";state.Text=(policy?"Enrolled standing policy: automatic execution when unlocked. ":"Review the exact plan and files before approving. ")+c.RequestId;c.Ready=true;c.Approved=policy;revoke.Enabled=true;approve.Enabled=!policy&&Unlocked();c.Pending.TrySetResult(Json.Serialize(value["receipt"]));return;}
  if(kind=="terminal"){c.Ready=false;approve.Enabled=false;revoke.Enabled=false;var v=Obj(msg["value"]);var receipt=Obj(v["receipt"]);state.Text=(string)Obj(receipt["body"])["event"];c.Terminal.TrySetResult(Json.Serialize(v));return;}
  if(kind=="fatal")throw new Exception("ENGINE_DENIED");
  }catch{c.Ready=false;approve.Enabled=false;revoke.Enabled=false;state.Text="Request denied";Send(c,"REVOKE");c.Pending.TrySetCanceled();c.Terminal.TrySetCanceled();}}
@@ -113,7 +113,7 @@ class BrowserCompanion : Form {
  try{
  var security=new PipeSecurity();security.SetAccessRuleProtection(true,false);
  using(var self=WindowsIdentity.GetCurrent())security.AddAccessRule(new PipeAccessRule(self.User,PipeAccessRights.FullControl,AccessControlType.Allow));
- // Only the current logged-in user is granted pipe access; signed plans and real local UI approval remain mandatory.
+ // Only the current logged-in user is granted pipe access; signed plans and local authorization remain mandatory.
  while(!stopping){
   RequestCycle c=null;
   using(var p=new NamedPipeServerStream(PipeName,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,4096,4096,security)){

@@ -1,6 +1,6 @@
 /**
  * Device-side approval state machine for the browser MVP. One signed request,
- * one locally approved run. Only the interactive host receives local methods;
+ * one run authorized by local UI or an explicitly enrolled standing policy. Only the interactive host receives local methods;
  * Agent ingress receives submit and disconnect, never approve or heartbeat.
  * Local resource manifest and driver are trusted private device bindings.
  */
@@ -37,10 +37,22 @@ export function prepareLocalBrowserManifest(raw){
 export function localPlanPreview(envelope,manifest){
  return envelope.body.operations.map(({name,arguments:a})=>({name,pageId:a.pageId, target:a.targetId?manifest.targets[a.targetId]:undefined,element:a.elementId?manifest.elements[name]?.[a.elementId]:undefined,text:a.textId?manifest.texts[a.textId]:undefined,files:a.fileIds?.map(k=>manifest.files[k]),uploadConfirmation:name==='browser_upload_file'?manifest.uploadConfirmation:undefined,condition:a.conditionId?manifest.conditions[a.conditionId]:undefined,timeoutMs:a.timeoutMs}));
 }
-export function createLocalBrowserSession({manifest,publicKey,receiptKey,audit,acceptOnce,consumeOnce,openDriver,localUnlocked,clock=Date.now,monotonic=()=>performance.now()}={}){
+// Policy is private device configuration, never a request argument. Bind it
+// to one authenticated principal and exact local manifest; absence/expiry
+// never grants execution. No fallback to policy on malformed input.
+export function standingAuthorizationMatches(policy,b,now=Date.now()){
+ return exact(policy,['v','enabled','principalHash','device','session','planId','resourceDigest','validUntil'])&&
+ policy.v===1&&policy.enabled===true&&sha(policy.principalHash)&&policy.principalHash===b?.principalHash&&
+ policy.device==='007windows'&&b.device===policy.device&&policy.session===1&&b.session===policy.session&&
+ id(policy.planId)&&policy.planId===b.planId&&sha(policy.resourceDigest)&&policy.resourceDigest===b.resourceDigest&&
+ Number.isSafeInteger(policy.validUntil)&&policy.validUntil>now;
+}
+export function createLocalBrowserSession({manifest,publicKey,receiptKey,audit,acceptOnce,consumeOnce,openDriver,localUnlocked,readStandingPolicy,clock=Date.now,monotonic=()=>performance.now()}={}){
  if([audit,acceptOnce,consumeOnce,openDriver,localUnlocked,clock,monotonic].some(f=>typeof f!=='function')||receiptKey?.type!=='private'||receiptKey.asymmetricKeyType!=='ed25519')throw Error('LOCAL_BROWSER_BINDINGS_REQUIRED');
  const prepared=prepareLocalBrowserManifest(manifest),m=prepared.manifest,scope=prepared.scope;
- let env,requestDigest,state='IDLE',beat=-Infinity,driver,closed=false,epoch=0,controller;
+ let env,requestDigest,state='IDLE',beat=-Infinity,driver,closed=false,epoch=0,controller,policyRun=false,policyDigest=null;
+ function currentPolicyDigest(){try{const p=typeof readStandingPolicy==='function'?readStandingPolicy():null;return standingAuthorizationMatches(p,env?.body,clock())?hash(JSON.stringify(stable(p))):null;}catch{return null;}}
+ function policyAllows(){const digest=currentPolicyDigest();return digest!==null&&(!policyRun||digest===policyDigest);}
  const terminal=new Set(['REVOKED','EXPIRED','FAILED','COMPLETED']);
  function stop(){controller?.abort();if(driver){const d=driver;driver=null;try{Promise.resolve(d.close()).catch(()=>{});}catch{}}}
  function record(event,step=-1,resultDigest=''){
@@ -50,7 +62,7 @@ export function createLocalBrowserSession({manifest,publicKey,receiptKey,audit,a
   state=event==='STEP_START'||event==='STEP_RESULT'?'RUNNING':event;return receipt;
  }
  function revoke(event='REVOKED'){if(!env||terminal.has(state))return null;epoch++;stop();return record(event);}
- function alive(){return !closed&&state==='RUNNING'&&clock()<env.body.expires&&monotonic()-beat<1500&&localUnlocked()===true;}
+ function alive(){return !closed&&state==='RUNNING'&&clock()<env.body.expires&&monotonic()-beat<1500&&localUnlocked()===true&&(!policyRun||policyAllows());}
  function check(){if(!alive())throw Error('LOCAL_BROWSER_AUTH_LOST');verifyBrowserPlanEnvelope(env,{scope,publicKey,now:clock()});}
  function submit(raw){if(closed||state!=='IDLE')throw Error('LOCAL_BROWSER_BUSY');
   const candidate=clone(raw),v=verifyBrowserPlanEnvelope(candidate,{scope,publicKey,now:clock()});
@@ -58,10 +70,11 @@ export function createLocalBrowserSession({manifest,publicKey,receiptKey,audit,a
   env=candidate;requestDigest=v.requestDigest;return record('PENDING');
  }
  function heartbeat(){if(closed)return;if(localUnlocked()!==true){revoke();return;}beat=monotonic();}
- async function approve(requestId){
+ async function authorize(requestId,mode){
   if(closed||state!=='PENDING'||env.body.id!==requestId||localUnlocked()!==true||monotonic()-beat>=1500)throw Error('LOCAL_BROWSER_NO_APPROVAL');
   verifyBrowserPlanEnvelope(env,{scope,publicKey,now:clock()});
-  record('APPROVED');if(consumeOnce(env.body.id,requestDigest)!==true){revoke('FAILED');throw Error('LOCAL_BROWSER_CONSUMED');}
+  if(mode==='policy'){policyDigest=currentPolicyDigest();if(!policyDigest)throw Error('LOCAL_BROWSER_POLICY_DENIED');}
+  policyRun=mode==='policy';record(policyRun?'POLICY_AUTHORIZED':'APPROVED');if(consumeOnce(env.body.id,requestDigest)!==true){revoke('FAILED');throw Error('LOCAL_BROWSER_CONSUMED');}
   record('CONSUMED');state='RUNNING';controller=new AbortController();const generation=epoch;
   try{
    check();const opened=await openDriver({manifest:clone(m),signal:controller.signal,active:alive});if(epoch!==generation||!alive()){await opened.close();throw Error('LOCAL_BROWSER_AUTH_LOST');}driver=opened;
@@ -74,6 +87,6 @@ export function createLocalBrowserSession({manifest,publicKey,receiptKey,audit,a
    check();await driver.close();driver=null;check();const receipt=record('COMPLETED',-1,hashBrowserResults(results));return {receipt,results};
   }catch(e){if(!terminal.has(state))revoke('FAILED');throw e;}finally{stop();}
  }
- function tick(){if(!env||terminal.has(state))return;if(clock()>=env.body.expires)revoke('EXPIRED');else if(state!=='PENDING'&&(monotonic()-beat>=1500||localUnlocked()!==true))revoke();}
- return Object.freeze({ingress:Object.freeze({submit,disconnect:()=>revoke()}),local:Object.freeze({preview:()=>state==='PENDING'?{id:env.body.id,principalHash:env.body.principalHash,plan:localPlanPreview(env,m)}:null,heartbeat,approve,revoke,tick,close:()=>{closed=true;revoke();}}),status:()=>state});
+ function tick(){if(!env||terminal.has(state))return;if(clock()>=env.body.expires)revoke('EXPIRED');else if(state!=='PENDING'&&(monotonic()-beat>=1500||localUnlocked()!==true||(policyRun&&!policyAllows())))revoke();}
+ return Object.freeze({ingress:Object.freeze({submit,disconnect:()=>revoke()}),local:Object.freeze({preview:()=>state==='PENDING'?{id:env.body.id,principalHash:env.body.principalHash,plan:localPlanPreview(env,m),authorizationMode:policyAllows()?'standing-policy':'local-click'}:null,heartbeat,approve:id=>authorize(id,'manual'),authorizePolicy:id=>authorize(id,'policy'),revoke,tick,close:()=>{closed=true;revoke();}}),status:()=>state});
 }
