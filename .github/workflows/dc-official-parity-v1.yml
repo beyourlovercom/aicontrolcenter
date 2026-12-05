@@ -6,6 +6,8 @@ on:
     paths:
       - 'scripts/byl-remote-mcp/official-parity-*.mjs'
       - 'scripts/byl-remote-mcp/browser-approved-*.mjs'
+      - 'scripts/byl-remote-mcp/browser-relay-*.mjs'
+      - 'scripts/byl-remote-mcp/BrowserRelayService.V1.cs'
       - 'scripts/byl-remote-mcp/BrowserCompanion.V1.cs'
       - 'scripts/byl-remote-mcp/agent-release-v1/**'
       - 'scripts/byl-remote-mcp/package*.json'
@@ -45,6 +47,7 @@ jobs:
           node --test
           scripts/byl-remote-mcp/official-parity-*.test.mjs
           scripts/byl-remote-mcp/browser-approved-plan.test.mjs
+          scripts/byl-remote-mcp/browser-relay-local-binding.test.mjs
           scripts/byl-remote-mcp/agent-release-v1/agent-integration.test.mjs
           scripts/byl-remote-mcp/remote-v2-live-health.test.mjs
           scripts/byl-remote-mcp/remote-v2-signed-health.test.mjs
@@ -69,3 +72,11 @@ jobs:
           & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:"$env:RUNNER_TEMP\BrowserCompanion.V1.exe" BrowserCompanion.V1.cs
           if ($LASTEXITCODE -ne 0) { throw 'COMPILE_FAILED' }
           Write-Host 'UNSIGNED_SOURCE_COMPILE_PASS — NOT DEPLOYABLE'
+          $relaySrc = Get-Content BrowserRelayService.V1.cs -Raw
+          $relayPins = [regex]::Matches($relaySrc, 'Pin\(dir,"([^"]+)","([A-F0-9]{64})"\)')
+          if ($relayPins.Count -ne 4) { throw 'RELAY_PIN_COUNT' }
+          foreach ($pin in $relayPins) {
+            if ((Get-FileHash -LiteralPath $pin.Groups[1].Value -Algorithm SHA256).Hash -ne $pin.Groups[2].Value) { throw 'RELAY_PIN_MISMATCH' }
+          }
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /r:System.ServiceProcess.dll /out:"$env:RUNNER_TEMP\BrowserRelayService.V1.exe" BrowserRelayService.V1.cs
+          if ($LASTEXITCODE -ne 0) { throw "SERVICE_HOST_COMPILE_FAILED" }
