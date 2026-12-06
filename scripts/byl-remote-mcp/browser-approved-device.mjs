@@ -6,7 +6,7 @@
  */
 import {createHash,sign} from 'node:crypto';
 import {verifyBrowserPlanEnvelope,hashBrowserResults} from './browser-approved-submit.mjs';
-import {BROWSER_TOOLS} from './browser-approved-plan.mjs';
+import {BROWSER_TOOLS,BROWSER_DEVICE_IDS} from './browser-approved-plan.mjs';
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const clone=v=>JSON.parse(JSON.stringify(v));
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
@@ -17,7 +17,8 @@ const exact=(v,ks)=>plain(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Obj
 function deny(){throw Error('LOCAL_BROWSER_MANIFEST_DENIED');}
 function stable(v){if(Array.isArray(v))return v.map(stable);if(plain(v))return Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])]));return v;}
 function checkMap(v,fn){if(!plain(v)||Object.keys(v).length>64||Object.entries(v).some(([k,x])=>!id(k)||!fn(x)))deny();}
-export function prepareLocalBrowserManifest(raw){
+export function prepareLocalBrowserManifest(raw,deviceId='007windows'){
+ if(!BROWSER_DEVICE_IDS.includes(deviceId))deny();
  const m=clone(raw);
  const required=['planId','pageId','targets','elements','texts','files','conditions'];
  if(!exact(m,Object.hasOwn(m,'uploadConfirmation')?[...required,'uploadConfirmation']:required)||!id(m.planId)||!id(m.pageId))deny();
@@ -31,7 +32,7 @@ export function prepareLocalBrowserManifest(raw){
  checkMap(m.conditions,v=>exact(v,['selector','text'])&&selector(v.selector)&&typeof v.text==='string'&&v.text.length<=256&&!/[\x00-\x1f\x7f]/.test(v.text));
  if(Object.hasOwn(m,'uploadConfirmation')){const u=m.uploadConfirmation;if(!exact(u,['mode','elementId','timeoutMs'])||u.mode!=='wordpress-media'||!id(u.elementId)||!Object.hasOwn(m.elements.browser_upload_file,u.elementId)||!Number.isInteger(u.timeoutMs)||u.timeoutMs<1000||u.timeoutMs>60000||Object.values(m.targets).some(v=>new URL(v).pathname!=='/wp-admin/media-new.php'))deny();}
  const resourceDigest=hash(JSON.stringify(stable(m)));
- const scope={device:'007windows',planId:m.planId,resourceDigest,tools:[...BROWSER_TOOLS],pages:[m.pageId],targets:m.targets,elements:Object.fromEntries(Object.entries(m.elements).map(([k,v])=>[k,Object.keys(v)])),texts:Object.keys(m.texts),files:Object.keys(m.files),conditions:Object.keys(m.conditions)};
+ const scope={device:deviceId,planId:m.planId,resourceDigest,tools:[...BROWSER_TOOLS],pages:[m.pageId],targets:m.targets,elements:Object.fromEntries(Object.entries(m.elements).map(([k,v])=>[k,Object.keys(v)])),texts:Object.keys(m.texts),files:Object.keys(m.files),conditions:Object.keys(m.conditions)};
  return {manifest:m,scope};
 }
 export function localPlanPreview(envelope,manifest){
@@ -43,20 +44,20 @@ export function localPlanPreview(envelope,manifest){
 export function standingAuthorizationMatches(policy,b,now=Date.now()){
  return exact(policy,['v','enabled','principalHash','device','session','planId','resourceDigest','validUntil'])&&
  policy.v===1&&policy.enabled===true&&sha(policy.principalHash)&&policy.principalHash===b?.principalHash&&
- policy.device==='007windows'&&b.device===policy.device&&policy.session===1&&b.session===policy.session&&
+ BROWSER_DEVICE_IDS.includes(policy.device)&&b?.device===policy.device&&policy.session===1&&b.session===policy.session&&
  id(policy.planId)&&policy.planId===b.planId&&sha(policy.resourceDigest)&&policy.resourceDigest===b.resourceDigest&&
  Number.isSafeInteger(policy.validUntil)&&policy.validUntil>now;
 }
-export function createLocalBrowserSession({manifest,publicKey,receiptKey,audit,acceptOnce,consumeOnce,openDriver,localUnlocked,readStandingPolicy,clock=Date.now,monotonic=()=>performance.now()}={}){
+export function createLocalBrowserSession({manifest,publicKey,receiptKey,audit,acceptOnce,consumeOnce,openDriver,localUnlocked,readStandingPolicy,deviceId='007windows',clock=Date.now,monotonic=()=>performance.now()}={}){
  if([audit,acceptOnce,consumeOnce,openDriver,localUnlocked,clock,monotonic].some(f=>typeof f!=='function')||receiptKey?.type!=='private'||receiptKey.asymmetricKeyType!=='ed25519')throw Error('LOCAL_BROWSER_BINDINGS_REQUIRED');
- const prepared=prepareLocalBrowserManifest(manifest),m=prepared.manifest,scope=prepared.scope;
+ const prepared=prepareLocalBrowserManifest(manifest,deviceId),m=prepared.manifest,scope=prepared.scope;
  let env,requestDigest,state='IDLE',beat=-Infinity,driver,closed=false,epoch=0,controller,policyRun=false,policyDigest=null;
  function currentPolicyDigest(){try{const p=typeof readStandingPolicy==='function'?readStandingPolicy():null;return standingAuthorizationMatches(p,env?.body,clock())?hash(JSON.stringify(stable(p))):null;}catch{return null;}}
  function policyAllows(){const digest=currentPolicyDigest();return digest!==null&&(!policyRun||digest===policyDigest);}
  const terminal=new Set(['REVOKED','EXPIRED','FAILED','COMPLETED']);
  function stop(){controller?.abort();if(driver){const d=driver;driver=null;try{Promise.resolve(d.close()).catch(()=>{});}catch{}}}
  function record(event,step=-1,resultDigest=''){
-  const body={v:1,event,id:env.body.id,requestDigest,principalHash:env.body.principalHash,device:'007windows',session:1,step,resultDigest,at:clock()};
+  const body={v:1,event,id:env.body.id,requestDigest,principalHash:env.body.principalHash,device:scope.device,session:1,step,resultDigest,at:clock()};
   const receipt={body,sig:sign(null,Buffer.from(JSON.stringify(body)),receiptKey).toString('base64')};
   if(audit(receipt)!==true){state='FAILED';epoch++;stop();throw Error('LOCAL_BROWSER_AUDIT_FAILED');}
   state=event==='STEP_START'||event==='STEP_RESULT'?'RUNNING':event;return receipt;

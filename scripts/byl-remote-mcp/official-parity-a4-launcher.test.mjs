@@ -226,3 +226,21 @@ test('S2 optional live-status wiring prepares without probing any target',async(
   assert.equal(readFileSync(f.audit,'utf8'),'');
  }finally{f.dispose();}
 });
+
+test('browser bootstrap preserves legacy single key and rejects reused receipt keys in multi-device enrollment',async()=>{
+ const f=fixture();
+ try{
+  f.env.BYL_MCP_BROWSER_MVP_ENABLED='1';
+  const keys=['007windows','windows'].map((id,i)=>{
+   const path=join(f.dir,'receipt-'+i);
+   writeFileSync(path,generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'}),{mode:0o600});
+   return [id,path];
+  });
+  const call=policy=>launchA4OAuthService({env:f.env,listen:false,importPrivate:async path=>path.endsWith('browser-plan-policy.mjs')?{resolveScope:()=>null,...policy}:f.importPrivate(path)});
+  assert.equal((await call({receiptPublicKeyFile:keys[0][1]})).status,'PREPARED_NOT_LISTENING');
+  assert.equal((await call({receiptPublicKeyFiles:Object.fromEntries(keys)})).status,'PREPARED_NOT_LISTENING');
+  await assert.rejects(call({receiptPublicKeyFiles:{'007windows':keys[0][1],windows:keys[0][1]}}),/A4_BROWSER_RECEIPT_KEY_REUSED/);
+  await assert.rejects(call({receiptPublicKeyFile:keys[0][1],receiptPublicKeyFiles:Object.fromEntries(keys)}),/A4_BROWSER_PRIVATE_BINDINGS_REQUIRED/);
+  await assert.rejects(call({receiptPublicKeyFiles:{'china-mac':keys[0][1]}}),/BROWSER_DEVICE_BINDING_DENIED/);
+ }finally{f.dispose();}
+});

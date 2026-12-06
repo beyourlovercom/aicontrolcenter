@@ -10,13 +10,13 @@ export const BROWSER_AGENT_NAMES=Object.freeze(['desktop_submit_signed_plan','de
 const id=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s);
 const hash=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const fail=()=>{throw Error('BROWSER_AGENT_RELAY_DENIED');};
-export function createBrowserAgentRelay({executable,spawnImpl=spawn,clock=Date.now}={}){
- if(typeof executable!=='string'||!isAbsolute(executable)||basename(executable).toLowerCase()!=='browsercompanion.v1.exe'||typeof spawnImpl!=='function')fail();
+export function createBrowserAgentRelay({executable,deviceId='007windows',spawnImpl=spawn,clock=Date.now}={}){
+ if(!['007windows','windows','pairdoll-windows'].includes(deviceId)||typeof executable!=='string'||!isAbsolute(executable)||basename(executable).toLowerCase()!=='browsercompanion.v1.exe'||typeof spawnImpl!=='function')fail();
  let current=null,closed=false;
  function stop(r){if(r?.child&&!r.child.killed)r.child.kill();}
  function match(a){if(!a||Object.keys(a).length!==2||!id(a.id)||!hash(a.principalHash)||!current||current.id!==a.id||current.principalHash!==a.principalHash)fail();return current;}
  async function submit(a){
-  if(closed||!a||Object.keys(a).length!==1||!a.envelope?.body||!id(a.envelope.body.id)||!hash(a.envelope.body.principalHash)||a.envelope.body.device!=='007windows'||a.envelope.body.session!==1||!Number.isSafeInteger(a.envelope.body.expires)||a.envelope.body.expires<=clock())fail();
+  if(closed||!a||Object.keys(a).length!==1||!a.envelope?.body||!id(a.envelope.body.id)||!hash(a.envelope.body.principalHash)||a.envelope.body.device!==deviceId||a.envelope.body.session!==1||!Number.isSafeInteger(a.envelope.body.expires)||a.envelope.body.expires<=clock())fail();
   if(current&&!current.done)throw Error('BROWSER_AGENT_BUSY');
   const wire=JSON.stringify(a.envelope);if(Buffer.byteLength(wire)>32760)fail();
   const r={id:a.envelope.body.id,principalHash:a.envelope.body.principalHash,done:false,pending:null,terminal:null,child:null};current=r;

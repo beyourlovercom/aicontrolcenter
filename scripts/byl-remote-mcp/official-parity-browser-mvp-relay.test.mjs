@@ -24,3 +24,23 @@ test('native relay uses only fixed executable mode, preserves pending and termin
  child.stdout.write(JSON.stringify(terminal)+'\n');assert.deepEqual(await relay.callTool({name:BROWSER_AGENT_NAMES[1],arguments:{id:requestId,principalHash}}),terminal);
  }finally{relay.close();}
 });
+
+test('per-device query verifies the expected identity and unique public key, not another device receipt',async()=>{
+ const a=generateKeyPairSync('ed25519'),b=generateKeyPairSync('ed25519'),results=[{step:0,name:'desktop_status',result:{ok:true}}];
+ const body={v:1,event:'COMPLETED',id:requestId,requestDigest,principalHash,device:'windows',session:1,step:-1,resultDigest:hashBrowserResults(results),at:Date.now()};
+ const receipt={body,sig:sign(null,Buffer.from(JSON.stringify(body)),a.privateKey).toString('base64')};
+ assert.equal(verifyBrowserReceipt({receipt,publicKey:a.publicKey,requestId,principalHash,results,deviceId:'windows'}),true);
+ assert.equal(verifyBrowserReceipt({receipt,publicKey:a.publicKey,requestId,principalHash,results,deviceId:'007windows'}),false);
+ assert.equal(verifyBrowserReceipt({receipt,publicKey:b.publicKey,requestId,principalHash,results,deviceId:'windows'}),false);
+ let calls=0;
+ const query=createBrowserPlanQuery({principal:{kind:'cloudflare-access',canOperate:true,subjectHash:principalHash},canExposeRemoteCall:()=>true,authorizeRemoteCall:(_p,_d,name,args)=>({name,arguments:args}),auditOperation:()=>true,enabledDeviceIds:['windows','007windows'],receiptPublicKeyForDevice:id=>id==='windows'?a.publicKey:b.publicKey,agentCall:async()=>{calls++;return {receipt,results};}});
+ assert.equal((await query('windows',BROWSER_PLAN_STATUS,{requestId})).state,'COMPLETED');
+ await assert.rejects(()=>query('007windows',BROWSER_PLAN_STATUS,{requestId}));
+ await assert.rejects(()=>query('pairdoll-windows',BROWSER_PLAN_STATUS,{requestId}));
+ assert.equal(calls,2);
+});
+test('new Windows relay rejects a different signed device before launching any child',async()=>{
+ const relay=createBrowserAgentRelay({executable:'/synthetic/BrowserCompanion.V1.exe',deviceId:'windows',spawnImpl:()=>{throw Error('MUST_NOT_SPAWN');}});
+ try{await assert.rejects(()=>relay.callTool({name:BROWSER_AGENT_NAMES[0],arguments:{envelope:{body:{id:requestId,principalHash,device:'007windows',session:1,expires:Date.now()+10000}}}}),/BROWSER_AGENT_RELAY_DENIED/);}
+ finally{relay.close();}
+});
