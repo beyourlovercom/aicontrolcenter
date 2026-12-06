@@ -44,11 +44,11 @@ class BrowserCompanion : Form {
  static Dictionary<string,object> Obj(object v){var d=v as Dictionary<string,object>;if(d==null)throw new Exception("INVALID_MESSAGE");return d;}
  static void Pin(string dir,string name,string expected){using(var h=SHA256.Create())using(var f=File.OpenRead(Path.Combine(dir,name)))if(BitConverter.ToString(h.ComputeHash(f)).Replace("-","")!=expected)throw new Exception("SOURCE_HASH");}
  static void Pins(string dir){
- Pin(dir,"browser-approved-runtime.mjs","176A8E78E5B9B9993770B88D3F342EBF714A9613D9F53BDA432DFE18022582C1");
- Pin(dir,"browser-approved-device.mjs","A03C6A91873E58E7CC7B99AC03EC5BA400730A35E9645038F8BD8E23FD3C4863");
+ Pin(dir,"browser-approved-runtime.mjs","5BD83606E8DD00E1B2AE1900B269E7F8934771980826B00C272CE03989D65104");
+ Pin(dir,"browser-approved-device.mjs","1DF12A725AC2FEC43950307887CED29078E1169E9839174DC84591C9F489E1C6");
  Pin(dir,"browser-approved-driver.mjs","6D319B6D4DC24369DF2CCAE0086769116EAB0ADF58EEA9A2C4D5CC64A26D1184");
- Pin(dir,"browser-approved-submit.mjs","68911C78DE7B2FC52A1EC722040480C89826326906BE0D90535882BCD57F6AD1");
- Pin(dir,"browser-approved-plan.mjs","ED5870DBF24105CCBDB9ED6D0C1C9F3CAEEBCC5AE2BD1D09867BEE30361C00AE");
+ Pin(dir,"browser-approved-submit.mjs","3D4F8E618D6977A72FB261AA092CF7A231E2E09D896D904FFC9927D8F819F10B");
+ Pin(dir,"browser-approved-plan.mjs","B5483A576E352E3E44FDC926940E270DA682F8789CFBD3D594B93958C6108308");
  Pin(dir,"package-lock.json","2788097AB4111D6FE22F4C8BBC1821B0ADD097DE9A0739868A664DA7A33CBA2E");
  }
  readonly string config,node,dir; readonly SecurityIdentifier service;

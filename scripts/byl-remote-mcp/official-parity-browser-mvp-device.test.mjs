@@ -5,14 +5,14 @@ import {createBrowserPlanSubmitter} from './browser-approved-submit.mjs';
 import {prepareLocalBrowserManifest,createLocalBrowserSession} from './browser-approved-device.mjs';
 const m={planId:'approved',pageId:'page',targets:{home:'https://example.test/approved'},elements:{browser_click:{submit:'#submit'},browser_type:{field:'#field'},browser_upload_file:{upload:'#upload'}},texts:{message:'Dev business sample'},files:Object.fromEntries(Array.from({length:5},(_,i)=>['f'+(i+1),{name:'sample'+(i+1)+'.png',sha256:'c'.repeat(64),size:70}])),conditions:{ready:{selector:'#status',text:'READY'}}};
 const ops=[{name:'desktop_status',arguments:{}},{name:'browser_list_tabs',arguments:{}},{name:'browser_navigate',arguments:{pageId:'page',targetId:'home'}},{name:'browser_type',arguments:{pageId:'page',elementId:'field',textId:'message'}},{name:'browser_upload_file',arguments:{pageId:'page',elementId:'upload',fileIds:Object.keys(m.files)}},{name:'browser_click',arguments:{pageId:'page',elementId:'submit'}},{name:'browser_wait',arguments:{pageId:'page',conditionId:'ready',timeoutMs:1000}},{name:'browser_get_page',arguments:{pageId:'page'}},{name:'desktop_screenshot',arguments:{pageId:'page'}}];
-function setup({auditOK=true,acceptOK=true,consumeOK=true,wait,policy}={}){
+function setup({auditOK=true,acceptOK=true,consumeOK=true,wait,policy,deviceId='007windows'}={}){
  const g=generateKeyPairSync('ed25519'),d=generateKeyPairSync('ed25519'),events=[],calls=[];
  let elapsed=0,unlocked=true,opens=0,closes=0,envelope;
- const {scope}=prepareLocalBrowserManifest(m);
- let standing=policy===true?{v:1,enabled:true,principalHash:'a'.repeat(64),device:'007windows',session:1,planId:m.planId,resourceDigest:scope.resourceDigest,validUntil:Date.now()+60000}:policy;
- const s=createLocalBrowserSession({manifest:m,publicKey:g.publicKey,receiptKey:d.privateKey,audit:r=>{events.push(r.body.event);return auditOK;},acceptOnce:()=>acceptOK,consumeOnce:()=>consumeOK,localUnlocked:()=>unlocked,readStandingPolicy:()=>standing,monotonic:()=>elapsed,openDriver:async()=>{opens++;return {close:async()=>{closes++},call:async op=>{calls.push(op.name);if(wait)await wait();return {ok:true};}}}});
- const submit=createBrowserPlanSubmitter({principal:{kind:'cloudflare-access',canOperate:true,subjectHash:'a'.repeat(64)},canExposeRemoteCall:()=>true,authorizeRemoteCall:(_p,_d,name,args)=>({name,arguments:args}),auditOperation:()=>true,resolveScope:()=>scope,signingKey:g.privateKey,agentCall:async(_d,_n,a)=>{envelope=a.envelope;return s.ingress.submit(envelope)},verifyPendingReceipt:({envelope,reply,requestDigest})=>reply.body.id===envelope.body.id&&reply.body.requestDigest===requestDigest&&reply.body.event==='PENDING'&&verify(null,Buffer.from(JSON.stringify(reply.body)),d.publicKey,Buffer.from(reply.sig,'base64'))});
- return {s,submit:()=>submit('007windows',{planId:'approved',operations:ops}),events,calls,opens:()=>opens,closes:()=>closes,id:()=>envelope.body.id,lock:()=>{unlocked=false;},advance:n=>{elapsed+=n;},changePolicy:fn=>{standing=fn(standing);}};
+ const {scope}=prepareLocalBrowserManifest(m,deviceId);
+ let standing=policy===true?{v:1,enabled:true,principalHash:'a'.repeat(64),device:deviceId,session:1,planId:m.planId,resourceDigest:scope.resourceDigest,validUntil:Date.now()+60000}:policy;
+ const s=createLocalBrowserSession({manifest:m,publicKey:g.publicKey,receiptKey:d.privateKey,audit:r=>{events.push(r.body.event);return auditOK;},acceptOnce:()=>acceptOK,consumeOnce:()=>consumeOK,localUnlocked:()=>unlocked,readStandingPolicy:()=>standing,deviceId,monotonic:()=>elapsed,openDriver:async()=>{opens++;return {close:async()=>{closes++},call:async op=>{calls.push(op.name);if(wait)await wait();return {ok:true};}}}});
+ const submit=createBrowserPlanSubmitter({principal:{kind:'cloudflare-access',canOperate:true,subjectHash:'a'.repeat(64)},canExposeRemoteCall:()=>true,authorizeRemoteCall:(_p,_d,name,args)=>({name,arguments:args}),auditOperation:()=>true,resolveScope:()=>scope,signingKey:g.privateKey,enabledDeviceIds:[deviceId],agentCall:async(_d,_n,a)=>{envelope=a.envelope;return s.ingress.submit(envelope)},verifyPendingReceipt:({envelope,reply,requestDigest})=>reply.body.id===envelope.body.id&&reply.body.requestDigest===requestDigest&&reply.body.event==='PENDING'&&verify(null,Buffer.from(JSON.stringify(reply.body)),d.publicKey,Buffer.from(reply.sig,'base64'))});
+ return {s,submit:()=>submit(deviceId,{planId:'approved',operations:ops}),events,calls,opens:()=>opens,closes:()=>closes,id:()=>envelope.body.id,lock:()=>{unlocked=false;},advance:n=>{elapsed+=n;},changePolicy:fn=>{standing=fn(standing);}};
 }
 test('real signatures connect gateway to device controller; only local approval opens test-double driver',async()=>{const f=setup();const pending=await f.submit();assert.equal(pending.state,'PENDING');assert.equal(pending.executionAuthorized,false);assert.equal(f.opens(),0);assert.deepEqual(Object.keys(f.s.ingress),['submit','disconnect']);assert.equal(f.s.local.preview().plan[4].files.length,5);assert.equal(f.s.local.preview().plan[2].target,m.targets.home);f.s.local.heartbeat();const result=await f.s.local.approve(f.id());assert.equal(result.receipt.body.event,'COMPLETED');assert.equal(f.opens(),1);assert.equal(f.closes(),1);assert.equal(f.calls.length,9);assert.equal(f.events.length,22);await assert.rejects(()=>f.s.local.approve(f.id()));});
 test('disconnect before approval never opens driver',async()=>{const f=setup();await f.submit();f.s.ingress.disconnect();assert.equal(f.s.status(),'REVOKED');await assert.rejects(()=>f.s.local.approve(f.id()));assert.equal(f.opens(),0);});
@@ -53,4 +53,14 @@ test('extending or otherwise changing an otherwise matching policy revokes the a
  await f.submit();f.s.local.heartbeat();const run=f.s.local.authorizePolicy(f.id());await new Promise(r=>setImmediate(r));assert.equal(f.calls.length,1);
  f.changePolicy(p=>({...p,validUntil:p.validUntil+60000}));f.s.local.tick();resume();await assert.rejects(()=>run);
  assert.equal(f.s.status(),'REVOKED');assert.equal(f.calls.length,1);assert.equal(f.closes(),1);
+});
+
+test('each Windows enrollment uses its own device-bound plan and receipt',async()=>{
+ for(const deviceId of ['windows','pairdoll-windows']){
+  const f=setup({policy:true,deviceId});await f.submit();f.s.local.heartbeat();
+  const result=await f.s.local.authorizePolicy(f.id());
+  assert.equal(result.receipt.body.device,deviceId);assert.equal(result.receipt.body.event,'COMPLETED');assert.equal(f.calls.length,9);
+  const mismatch=setup({policy:true,deviceId});mismatch.changePolicy(p=>({...p,device:'007windows'}));
+  await mismatch.submit();mismatch.s.local.heartbeat();await assert.rejects(()=>mismatch.s.local.authorizePolicy(mismatch.id()));assert.equal(mismatch.opens(),0);
+ }
 });

@@ -19,6 +19,7 @@ import {createCredentialFreeOAuthHttpRuntime} from './official-parity-a4-http-ru
 import {createCredentialFreeSignedAgentClient} from './official-parity-a4-signed-agent-client.mjs';
 import {createDeviceReachabilityView} from './official-parity-device-reachability.mjs';
 import {createPrivateKey,createPublicKey} from 'node:crypto';
+import {approvedBrowserDeviceIds} from './browser-approved-plan.mjs';
 import {verifyBrowserReceipt} from './browser-approved-submit.mjs';
 
 const LABEL='com.byl.remote-mcp-oauth-compat';
@@ -123,10 +124,23 @@ export async function launchA4OAuthService({
  let browserPlanBindings;
  if(env.BYL_MCP_BROWSER_MVP_ENABLED==='1'){
   const b=await importPrivate(join(dir,'browser-plan-policy.mjs'));
-  if(typeof b.resolveScope!=='function'||typeof b.receiptPublicKeyFile!=='string')fail('A4_BROWSER_PRIVATE_BINDINGS_REQUIRED');
-  const receiptPublicKey=createPublicKey(readPrivate(b.receiptPublicKeyFile));
-  if(receiptPublicKey.asymmetricKeyType!=='ed25519')fail('A4_BROWSER_RECEIPT_KEY_DENIED');
-  browserPlanBindings={resolveScope:b.resolveScope,signingKey:createPrivateKey(signingKey),receiptPublicKey,verifyPendingReceipt:({envelope,reply,requestDigest})=>verifyBrowserReceipt({receipt:reply,publicKey:receiptPublicKey,requestId:envelope.body.id,principalHash:envelope.body.principalHash,requestDigest,event:'PENDING'})};
+  if(typeof b.resolveScope!=='function')fail('A4_BROWSER_PRIVATE_BINDINGS_REQUIRED');
+  // Existing one-device private configuration remains valid. New devices require
+  // explicit enrollment and a unique public receipt key; no cross-device fallback.
+  const legacy=typeof b.receiptPublicKeyFile==='string';
+  if(legacy&&b.receiptPublicKeyFiles!==undefined)fail('A4_BROWSER_PRIVATE_BINDINGS_REQUIRED');
+  const files=legacy?{'007windows':b.receiptPublicKeyFile}:b.receiptPublicKeyFiles;
+  if(!files||Object.getPrototypeOf(files)!==Object.prototype)fail('A4_BROWSER_PRIVATE_BINDINGS_REQUIRED');
+  const enabledDeviceIds=approvedBrowserDeviceIds(Object.keys(files)),keys=new Map(),fingerprints=new Set();
+  for(const id of enabledDeviceIds){
+   const key=createPublicKey(readPrivate(files[id]));
+   if(key.asymmetricKeyType!=='ed25519')fail('A4_BROWSER_RECEIPT_KEY_DENIED');
+   const fingerprint=key.export({type:'spki',format:'der'}).toString('base64');
+   if(fingerprints.has(fingerprint))fail('A4_BROWSER_RECEIPT_KEY_REUSED');
+   fingerprints.add(fingerprint);keys.set(id,key);
+  }
+  const receiptPublicKeyForDevice=id=>keys.get(id);
+  browserPlanBindings={resolveScope:b.resolveScope,signingKey:createPrivateKey(signingKey),enabledDeviceIds,receiptPublicKeyForDevice,verifyPendingReceipt:({envelope,reply,requestDigest})=>verifyBrowserReceipt({receipt:reply,publicKey:receiptPublicKeyForDevice(envelope.body.device),deviceId:envelope.body.device,requestId:envelope.body.id,principalHash:envelope.body.principalHash,requestDigest,event:'PENDING'})};
  }
  const runtime=createCredentialFreeOAuthHttpRuntime({
   env,endpointRouting:routing.endpointRouting,

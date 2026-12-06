@@ -3,6 +3,12 @@
  */
 import {createHash} from 'node:crypto';
 
+// Windows pilot only. A device is eligible, not enrolled, by this list.
+export const BROWSER_DEVICE_IDS=Object.freeze(['007windows','windows','pairdoll-windows']);
+export function approvedBrowserDeviceIds(ids=['007windows']){
+ if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length||ids.some(x=>!BROWSER_DEVICE_IDS.includes(x)))throw Error('BROWSER_DEVICE_BINDING_DENIED');
+ return Object.freeze([...ids]);
+}
 export const BROWSER_TOOLS = Object.freeze([
   'desktop_status', 'desktop_screenshot', 'browser_list_tabs', 'browser_navigate',
   'browser_click', 'browser_type', 'browser_upload_file', 'browser_get_page', 'browser_wait'
@@ -23,10 +29,10 @@ const fail = () => { throw Error('BROWSER_PLAN_DENIED'); };
 /** All scope data must be supplied by trusted local configuration, never tool arguments.
  * Targets are exact HTTPS origin/path pairs; queries, fragments and credentials are denied.
  */
-export function validateApprovedPlan({principal, scope, operations} = {}) {
+export function validateApprovedPlan({principal, scope, operations, deviceId="007windows"} = {}) {
   if (!plain(principal) || principal.kind !== 'cloudflare-access' || principal.canOperate !== true ||
       typeof principal.subjectHash !== 'string' || !/^[a-f0-9]{64}$/.test(principal.subjectHash) ||
-      !plain(scope) || scope.device !== '007windows' || !id(scope.planId) ||
+      !plain(scope) || !BROWSER_DEVICE_IDS.includes(deviceId) || scope.device !== deviceId || !id(scope.planId) ||
       typeof scope.resourceDigest !== 'string' || !/^[a-f0-9]{64}$/.test(scope.resourceDigest) ||
       !Array.isArray(operations) || operations.length < 1 || operations.length > 32) fail();
   if (!plain(scope.targets)) fail();

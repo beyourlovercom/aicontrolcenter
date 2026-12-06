@@ -51,3 +51,21 @@ test('current-user mode discovers only authorized plan wrappers, never native in
 });
 
 test('browser release requires scoped discovery flag',()=>{const f=fixture();f.input.env.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED='0';assert.throws(()=>createCredentialFreeOAuthToolSurface(f.input),/BROWSER_MVP_DISCOVERY_REQUIRED/);});
+
+test('additional Windows discovery requires explicit enabled-device binding; cross-device scope cannot dispatch',async()=>{
+ const f=fixture();f.input.browserPlanBindings.enabledDeviceIds=['007windows','windows'];
+ f.input.listAuthorizedRemoteToolNames=()=>['desktop_execute_plan','desktop_plan_status','desktop_plan_cancel'];
+ await withClient(f,async c=>{
+  const names=async id=>JSON.parse((await c.callTool({name:'remote_list_tools',arguments:{deviceId:id}})).content[0].text).tools.map(t=>t.name);
+  assert.deepEqual(await names('windows'),['desktop_execute_plan','desktop_plan_status','desktop_plan_cancel']);
+  assert.deepEqual(await names('pairdoll-windows'),[]);
+  assert.equal((await call(c,{...request(f),deviceId:'windows'})).isError,true);
+  assert.equal(f.calls.length,0);
+ });
+});
+test('enrollment list rejects unknown or duplicate device identifiers',()=>{
+ for(const ids of [['china-mac'],['windows','windows'],[],['unknown']]){
+  const f=fixture();f.input.browserPlanBindings.enabledDeviceIds=ids;
+  assert.throws(()=>createCredentialFreeOAuthToolSurface(f.input),/BROWSER_DEVICE_BINDING_DENIED/);
+ }
+});

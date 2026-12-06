@@ -7,7 +7,7 @@ import {readFileSync,openSync,writeFileSync,fsyncSync,closeSync,realpathSync,lst
 import {resolve,join,dirname,isAbsolute} from 'node:path';
 import {createPrivateKey,createPublicKey} from 'node:crypto';
 import {createInterface} from 'node:readline';
-import {createLocalBrowserSession} from './browser-approved-device.mjs';
+import {createLocalBrowserSession,prepareLocalBrowserManifest} from './browser-approved-device.mjs';
 import {createScopedBrowserDriver} from './browser-approved-driver.mjs';
 import puppeteer from 'puppeteer-core';
 const fail=()=>{throw Error('LOCAL_BROWSER_RUNTIME_CONFIG_DENIED');};
@@ -22,6 +22,7 @@ if(dirname(profile)!==state||dirname(files)!==state||profile===files||state===pr
 const executable=file(cfg.browserExecutable);
 if(!/\\(?:chrome|msedge)\.exe$/i.test(executable))fail();
 const manifest=JSON.parse(readFileSync(file(cfg.manifestFile),'utf8'));
+const deviceId=cfg.deviceId??'007windows';prepareLocalBrowserManifest(manifest,deviceId);
 const publicKey=createPublicKey(readFileSync(file(cfg.gatewayPublicKeyFile)));
 const receiptKey=createPrivateKey(readFileSync(file(cfg.deviceReceiptKeyFile)));
 // The policy file is fixed under the private state directory, absent by default.
@@ -31,7 +32,7 @@ const readStandingPolicy=()=>{try{return JSON.parse(readFileSync(file(policyPath
 let unlocked=false,lastReceipt,terminalSent=false,closed=false,pendingPolicyId=null;
 const terminal=new Set(['REVOKED','EXPIRED','FAILED','COMPLETED']);
 function finish(receipt,results){if(terminalSent||!receipt)return;terminalSent=true;emit('terminal',{receipt,results:results||[]});}
-const session=createLocalBrowserSession({manifest,publicKey,receiptKey,localUnlocked:()=>unlocked,readStandingPolicy,
+const session=createLocalBrowserSession({manifest,publicKey,receiptKey,localUnlocked:()=>unlocked,readStandingPolicy,deviceId,
  audit:r=>{durable(join(state,'audit.jsonl'),JSON.stringify(r)+'\n','a');lastReceipt=r;return true;},
  acceptOnce:(id,digest)=>{durable(join(state,'accepted-'+id),digest,'wx');return true;},
  consumeOnce:(id,digest)=>{durable(join(state,'used-'+id),digest,'wx');return true;},

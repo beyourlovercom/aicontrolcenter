@@ -42,9 +42,10 @@ function releaseConfig(env) {
   catch { throw Error('AGENT_ALLOWED_TOOLS_REQUIRED'); }
   // The core validates the exact allowed tool names; never discover-and-allow all.
   const browserExe=env.DC_AGENT_BROWSER_COMPANION_EXE;
-  if(browserExe&&(process.platform!=='win32'||!Array.isArray(allowedTools)||BROWSER_AGENT_NAMES.some(n=>!allowedTools.includes(n))))throw Error('AGENT_BROWSER_CONFIG_DENIED');
+  const browserDeviceId=env.DC_AGENT_BROWSER_DEVICE_ID??'007windows';
+  if(browserExe&&(!['007windows','windows','pairdoll-windows'].includes(browserDeviceId)||process.platform!=='win32'||!Array.isArray(allowedTools)||BROWSER_AGENT_NAMES.some(n=>!allowedTools.includes(n))))throw Error('AGENT_BROWSER_CONFIG_DENIED');
   if(!browserExe&&Array.isArray(allowedTools)&&BROWSER_AGENT_NAMES.some(n=>allowedTools.includes(n)))throw Error('AGENT_BROWSER_DISABLED');
-  return {bind,peer,port,command,audit,key,allowedTools,browserExe:browserExe?privateFilePath(browserExe):null};
+  return {bind,peer,port,command,audit,key,allowedTools,browserDeviceId,browserExe:browserExe?privateFilePath(browserExe):null};
 }
 async function createSdkBridge(command) {
   const info = await stat(command);
@@ -101,7 +102,7 @@ export async function startApprovedAgent({
   const sdk = await bridgeFactory(cfg.command);
   let server,browser;
   try {
-    if(cfg.browserExe)browser=createBrowserAgentRelay({executable:cfg.browserExe});
+    if(cfg.browserExe)browser=createBrowserAgentRelay({executable:cfg.browserExe,deviceId:cfg.browserDeviceId});
     const handler = createAgentHandler({
       publicKey:gatewayKey, allowedPeer:cfg.peer, allowedTools:cfg.allowedTools,
       listTools:async()=>{const out=await sdk.listTools();return browser?{tools:[...(out.tools||[]).filter(t=>!BROWSER_AGENT_NAMES.includes(t.name)),...browser.listTools()]}:out;},

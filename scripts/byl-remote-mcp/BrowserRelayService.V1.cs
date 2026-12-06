@@ -74,7 +74,8 @@ class BrowserRelayService : ServiceBase {
   Pin(dir,"browser-relay-service-entry.mjs","324D2020D9E7161EE0E986CFD873B68BDB65E5EA1CD572C5C4384885BCFA1DB9");
   Pin(dir,"browser-relay-local-binding.mjs","8DF92965621F067FECF5EB92A556C66ECB1C6A2C6E015746286130D2C0917A15");
   Pin(dir,"agent-release-v1/agent-core.mjs","1BB702AFE362F3B460FD8DA264274E1BBB85087A1E96E968117AE8364F0B870E");
-  Pin(dir,"agent-release-v1/browser-approved-agent-relay.mjs","12D2AD4D3F03276FED0B9026E4C17C56454F046EC7064D1176D62793E73BAC0A");
+  // Historical Session 0 route, not a supported current-user deployment.
+  Pin(dir,"agent-release-v1/browser-approved-agent-relay.mjs","4D63BB60D1D4985A8375A5D9FD88EEC1F6654C158FCD0287B27D7FE918A6EB74");
  }
  static void VerifyRelease(string dir){
   string exe=Path.Combine(dir,"BrowserCompanion.V1.exe");

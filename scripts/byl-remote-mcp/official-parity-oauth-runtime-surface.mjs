@@ -12,6 +12,7 @@
 import {registerOAuthParityCore} from './official-parity-oauth-hook.mjs';
 import {normalizeApprovedRemoteCall} from './official-parity-terminal-compat.mjs';
 import {filterDiscoveredAgentTools} from './official-parity-operator-tool-discovery.mjs';
+import {approvedBrowserDeviceIds} from './browser-approved-plan.mjs';
 import {BROWSER_PLAN_TOOL,BROWSER_PLAN_STATUS,BROWSER_PLAN_CANCEL,isBrowserReservedName,isBrowserInternalName,createBrowserPlanSubmitter,createBrowserPlanQuery} from './browser-approved-submit.mjs';
 
 export const CANONICAL_DEVICE_IDS=Object.freeze([
@@ -50,8 +51,9 @@ export function createCredentialFreeOAuthToolSurface({
  if(![undefined,'0','1'].includes(env?.BYL_MCP_BROWSER_MVP_ENABLED))throw Error('BROWSER_MVP_FLAG_INVALID');
  const browserEnabled=env?.BYL_MCP_BROWSER_MVP_ENABLED==='1';
  if(browserEnabled&&env?.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED!=='1')throw Error('BROWSER_MVP_DISCOVERY_REQUIRED');
- const browserSubmit=browserEnabled?createBrowserPlanSubmitter({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,resolveScope:browserPlanBindings?.resolveScope,signingKey:browserPlanBindings?.signingKey,verifyPendingReceipt:browserPlanBindings?.verifyPendingReceipt,agentCall}):null;
- const browserQuery=browserEnabled?createBrowserPlanQuery({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,agentCall,receiptPublicKey:browserPlanBindings?.receiptPublicKey}):null;
+ const enabledDeviceIds=browserEnabled?approvedBrowserDeviceIds(browserPlanBindings?.enabledDeviceIds):[];
+ const browserSubmit=browserEnabled?createBrowserPlanSubmitter({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,resolveScope:browserPlanBindings?.resolveScope,signingKey:browserPlanBindings?.signingKey,verifyPendingReceipt:browserPlanBindings?.verifyPendingReceipt,enabledDeviceIds,agentCall}):null;
+ const browserQuery=browserEnabled?createBrowserPlanQuery({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,agentCall,receiptPublicKey:browserPlanBindings?.receiptPublicKey,receiptPublicKeyForDevice:browserPlanBindings?.receiptPublicKeyForDevice,enabledDeviceIds}):null;
  const liveStatusEnabled=env?.BYL_MCP_DEVICE_LIVE_STATUS_ENABLED==='1';
  const discoveryFilterEnabled=env?.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED==='1';
  const devices=new Set(CANONICAL_DEVICE_IDS);
@@ -93,7 +95,7 @@ export function createCredentialFreeOAuthToolSurface({
   const agentReply=await agentGet(id,'/v1/tools');
   const discovered=filterDiscoveredAgentTools({agentReply,principal,deviceId:id,
    listAuthorizedRemoteToolNames});
-  if(browserEnabled&&id==='007windows'&&principal.kind==='cloudflare-access'&&
+  if(browserEnabled&&enabledDeviceIds.includes(id)&&principal.kind==='cloudflare-access'&&
      /^[a-f0-9]{64}$/.test(principal.subjectHash||'')){
    const names=new Set(listAuthorizedRemoteToolNames(principal,id));
    const entries=[
@@ -117,7 +119,7 @@ export function createCredentialFreeOAuthToolSurface({
   const id=safeDevice(deviceId);
   if(name===BROWSER_PLAN_TOOL){if(!browserSubmit)throw Error('BROWSER_MVP_DISABLED');return reply(await browserSubmit(id,args||{}));}
   if(name===BROWSER_PLAN_STATUS||name===BROWSER_PLAN_CANCEL){if(!browserQuery)throw Error('BROWSER_MVP_DISABLED');return reply(await browserQuery(id,name,args||{}));}
-  if(isBrowserInternalName(name)||(browserEnabled&&id==='007windows'&&isBrowserReservedName(name)))throw Error('BROWSER_DIRECT_DISPATCH_DENIED');
+  if(isBrowserInternalName(name)||(browserEnabled&&enabledDeviceIds.includes(id)&&isBrowserReservedName(name)))throw Error('BROWSER_DIRECT_DISPATCH_DENIED');
   let approved={name,arguments:args||{}};
   if(principal.kind==='cloudflare-access'){
    try{approved=authorizeRemoteCall(principal,id,name,args||{});}
