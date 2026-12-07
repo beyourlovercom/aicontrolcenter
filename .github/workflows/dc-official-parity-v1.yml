@@ -7,6 +7,7 @@ on:
       - 'scripts/byl-remote-mcp/official-parity-*.mjs'
       - 'scripts/byl-remote-mcp/browser-approved-*.mjs'
       - 'scripts/byl-remote-mcp/browser-relay-*.mjs'
+      - 'scripts/byl-remote-mcp/current-user-maintenance-*.mjs'
       - 'scripts/byl-remote-mcp/BrowserRelayService.V1.cs'
       - 'scripts/byl-remote-mcp/BrowserCompanion.V1.cs'
       - 'scripts/byl-remote-mcp/agent-release-v1/**'
@@ -47,6 +48,7 @@ jobs:
           node --test
           scripts/byl-remote-mcp/official-parity-*.test.mjs
           scripts/byl-remote-mcp/browser-approved-plan.test.mjs
+          scripts/byl-remote-mcp/current-user-maintenance-contract.test.mjs
           scripts/byl-remote-mcp/browser-relay-local-binding.test.mjs
           scripts/byl-remote-mcp/agent-release-v1/agent-integration.test.mjs
           scripts/byl-remote-mcp/remote-v2-live-health.test.mjs
