@@ -11,3 +11,4 @@ browser-relay-service-entry.mjs text eol=lf
 browser-relay-local-binding.mjs text eol=lf
 agent-release-v1/agent-core.mjs text eol=lf
 agent-release-v1/browser-approved-agent-relay.mjs text eol=lf
+current-user-maintenance-*.mjs text eol=lf
