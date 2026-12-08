@@ -8,6 +8,12 @@ OpenSpec, Codex sessions, runtime state, dashboards, local workspaces, caches, a
 
 No tool, agent, artifact, task checkbox, local session, or application state may authorize its own execution.
 
+## Andy GitHub Code Asset Governance V1
+
+Candidate canonical policy: `docs/00_Governance/ANDY-GITHUB-CODE-ASSETS-V1.md`.
+
+After Owner-approved merge and verified runtime adoption, create new company repositories under `andyorgan/` only, with Public for publishable generic assets and Private for sensitive or uncertain assets. Preserve existing visibility and canonical branches during native transfers. All existing executor and release gates remain unchanged.
+
 ## DC Primary Executor Governance V3 — isolated Dev candidate ONLY
 
 Owner-approved scoped Work Package: `AICC-EXECUTOR-DC-PRIMARY-V3`.
