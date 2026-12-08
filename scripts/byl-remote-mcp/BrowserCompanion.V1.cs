@@ -51,13 +51,19 @@ class BrowserCompanion : Form {
  Pin(dir,"browser-approved-plan.mjs","B5483A576E352E3E44FDC926940E270DA682F8789CFBD3D594B93958C6108308");
  Pin(dir,"package-lock.json","2788097AB4111D6FE22F4C8BBC1821B0ADD097DE9A0739868A664DA7A33CBA2E");
  }
+ static void MaintenancePins(string dir){
+ Pin(dir,"current-user-maintenance-contract.mjs","C26A0B2B699E193268DAFCAA3DDA1253DDB836B1581D239C31962C77D5E2575D");
+ Pin(dir,"current-user-maintenance-worker.mjs","62231AD47775EC3E70529B0C0F6D33BC1E3BDA4C560628C89807431F637DC77F");
+ Pin(dir,"current-user-maintenance-browser.mjs","A289825779C878A6B2F6D55C95FFDC585CEA17267E444EC027325397A7947AEE");
+ Pin(dir,"current-user-maintenance-runtime.mjs","3CEF0DFE68BE8F35B9588816F7848F94698A1E5C3EC630576F33EAA2D267B08E");
+ }
  readonly string config,node,dir; readonly SecurityIdentifier service;
  readonly object sendLock=new object();
  sealed class RequestCycle {
   internal readonly TaskCompletionSource<string> Pending=new TaskCompletionSource<string>(),Terminal=new TaskCompletionSource<string>();
   internal Process Child;
   internal string RequestId;
-  internal bool Ready,Approved;
+  internal bool Ready,Approved,Maintenance;
   internal volatile bool Closing;
  }
  RequestCycle current;volatile NamedPipeServerStream pipe;volatile bool stopping;
@@ -84,8 +90,11 @@ class BrowserCompanion : Form {
  void Start(){try{Pins(dir);timer.Start();Task.Run((Action)Serve);}catch{state.Text="Local start denied";approve.Enabled=false;}}
  void BeginCycle(RequestCycle c){
  if(stopping||current!=null)throw new Exception("LOCAL_BUSY");
- Pins(dir);current=c;approve.Enabled=false;revoke.Enabled=false;preview.Clear();state.Text="Verifying signed request";
- var psi=new ProcessStartInfo(node,"\""+Path.Combine(dir,"browser-approved-runtime.mjs")+"\" \""+config+"\""){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=new UTF8Encoding(false,true),StandardErrorEncoding=new UTF8Encoding(false,true),CreateNoWindow=true,WorkingDirectory=dir};
+ Pins(dir);if(c.Maintenance)MaintenancePins(dir);current=c;approve.Enabled=false;revoke.Enabled=false;preview.Clear();state.Text="Verifying signed request";
+ var runtime=c.Maintenance?"current-user-maintenance-runtime.mjs":"browser-approved-runtime.mjs";
+ var args="\""+Path.Combine(dir,runtime)+"\" \""+config+"\"";
+ if(c.Maintenance){using(var h=SHA256.Create())args+=" "+BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(service.Value))).Replace("-","").ToLowerInvariant();}
+ var psi=new ProcessStartInfo(node,args){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=new UTF8Encoding(false,true),StandardErrorEncoding=new UTF8Encoding(false,true),CreateNoWindow=true,WorkingDirectory=dir};
  psi.EnvironmentVariables.Remove("NODE_OPTIONS");psi.EnvironmentVariables.Remove("NODE_PATH");
  c.Child=new Process{StartInfo=psi,EnableRaisingEvents=true};
  c.Child.OutputDataReceived+=(s,e)=>{if(e.Data!=null&&!stopping)try{string line=e.Data;BeginInvoke(new Action(()=>{if(!stopping&&!c.Closing&&Object.ReferenceEquals(current,c))Receive(c,line);}));}catch{}};
@@ -94,6 +103,11 @@ class BrowserCompanion : Form {
  c.Child.Start();c.Child.BeginOutputReadLine();c.Child.BeginErrorReadLine();
  }
  void Receive(RequestCycle c,string line){try{if(line.Length>MaxFrame)throw new Exception("FRAME");var msg=Obj(Json.DeserializeObject(line));string kind=(string)msg["kind"];if(kind=="ready")return;
+ if(c.Maintenance){
+  if(kind=="maintenance-pending"){if(c.Pending.Task.IsCompleted)throw new Exception("DUPLICATE_PENDING");var receipt=Obj(msg["value"]);var body=Obj(receipt["body"]);if((string)body["event"]!="PENDING")throw new Exception("MAINTENANCE_PENDING");c.RequestId=(string)body["id"];preview.Text="Maintenance request: "+c.RequestId+"\r\nRequester: "+(string)body["principalHash"];c.Ready=true;c.Approved=true;approve.Enabled=false;revoke.Enabled=true;state.Text="Scoped maintenance authorization — accepted";c.Pending.TrySetResult(Json.Serialize(receipt));return;}
+  if(kind=="maintenance-terminal"){var v=Obj(msg["value"]);var body=Obj(Obj(v["receipt"])["body"]);if((string)body["id"]!=c.RequestId)throw new Exception("MAINTENANCE_ID");c.Ready=false;approve.Enabled=false;revoke.Enabled=false;state.Text=(string)body["event"];c.Terminal.TrySetResult(Json.Serialize(v));return;}
+  throw new Exception("MAINTENANCE_FRAME");
+ }
  if(kind=="pending"){if(c.Pending.Task.IsCompleted||c.Approved)throw new Exception("DUPLICATE_PENDING");var value=Obj(msg["value"]);var data=Obj(value["preview"]);c.RequestId=(string)data["id"];var review=new StringBuilder();review.AppendLine("Request: "+c.RequestId);review.AppendLine("Requester: "+(string)data["principalHash"]);var ops=data["plan"] as object[];if(ops==null)throw new Exception("INVALID_PREVIEW");for(int i=0;i<ops.Length;i++)review.AppendLine((i+1)+". "+Json.Serialize(ops[i]));preview.Text=review.ToString();bool policy=data.ContainsKey("authorizationMode")&&((string)data["authorizationMode"])=="standing-policy";state.Text=(policy?"Enrolled standing policy: automatic execution when unlocked. ":"Review the exact plan and files before approving. ")+c.RequestId;c.Ready=true;c.Approved=policy;revoke.Enabled=true;approve.Enabled=!policy&&Unlocked();c.Pending.TrySetResult(Json.Serialize(value["receipt"]));return;}
  if(kind=="terminal"){c.Ready=false;approve.Enabled=false;revoke.Enabled=false;var v=Obj(msg["value"]);var receipt=Obj(v["receipt"]);state.Text=(string)Obj(receipt["body"])["event"];c.Terminal.TrySetResult(Json.Serialize(v));return;}
  if(kind=="fatal")throw new Exception("ENGINE_DENIED");
@@ -123,9 +137,9 @@ class BrowserCompanion : Form {
     // Keep an idle listener available. FormClosing disposes it to unblock.
     p.WaitForConnection();if(stopping)return;
     uint session;if(!GetNamedPipeClientSessionId(p.SafePipeHandle,out session)||session!=1)throw new IOException("PEER_SESSION");
-    if(Read(p)!="BYL_BROWSER_PLAN_V1")throw new IOException("HELLO");bool allowed=false;p.RunAsClient(()=>{using(var i=WindowsIdentity.GetCurrent(true))allowed=i!=null&&i.User.Equals(service);});if(!allowed)throw new IOException("PEER_IDENTITY");
+    string hello=Read(p);bool maintenance=hello=="BYL_MAINTENANCE_V1";if(!maintenance&&hello!="BYL_BROWSER_PLAN_V1")throw new IOException("HELLO");bool allowed=false;p.RunAsClient(()=>{using(var i=WindowsIdentity.GetCurrent(true))allowed=i!=null&&i.User.Equals(service);});if(!allowed)throw new IOException("PEER_IDENTITY");
     string envelope=Read(p);if(envelope.Length>32760||envelope.Contains("\r")||envelope.Contains("\n"))throw new IOException("ENVELOPE");
-    if(stopping)return;c=new RequestCycle();var local=c;OnUi(()=>BeginCycle(local));if(stopping)return;
+    if(stopping)return;c=new RequestCycle{Maintenance=maintenance};var local=c;OnUi(()=>BeginCycle(local));if(stopping)return;
     Send(c,"REQUEST|"+envelope);if(!c.Pending.Task.Wait(10000))throw new IOException("PENDING_TIMEOUT");Write(p,c.Pending.Task.Result);
     // Remote side has no approval path. Any additional bytes or disconnect revoke.
     var buffer=new byte[1];Task<int> lost=p.ReadAsync(buffer,0,1);
@@ -140,8 +154,8 @@ class BrowserCompanion : Form {
  }
  }catch{OnUi(()=>{approve.Enabled=false;revoke.Enabled=false;state.Text="Local pipe unavailable";});}
  }
- static int Relay(){if(Session()!=1||!Environment.UserInteractive)throw new Exception("RELAY_SESSION");Console.SetIn(new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false));Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false,true)){AutoFlush=true});string envelope=Console.ReadLine();if(String.IsNullOrEmpty(envelope)||envelope.Length>32760)throw new Exception("ENVELOPE");
+ static int Relay(bool maintenance){if(Session()!=1||!Environment.UserInteractive)throw new Exception("RELAY_SESSION");Console.SetIn(new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false));Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false,true)){AutoFlush=true});string envelope=Console.ReadLine();if(String.IsNullOrEmpty(envelope)||envelope.Length>32760)throw new Exception("ENVELOPE");
  using(var p=new NamedPipeClientStream(".",PipeName,PipeAccessRights.ReadWrite,PipeOptions.Asynchronous,TokenImpersonationLevel.Impersonation,HandleInheritability.None)){
- p.Connect(15000);uint s;if(!GetNamedPipeServerSessionId(p.SafePipeHandle,out s)||s!=1||!SameUserServer(p.SafePipeHandle))throw new IOException("SERVER_IDENTITY");Write(p,"BYL_BROWSER_PLAN_V1");Write(p,envelope);Console.WriteLine(Read(p));Console.Out.Flush();Console.WriteLine(Read(p,300000));Console.Out.Flush();return 0;}}
- [STAThread]static int Main(string[] a){try{if(a.Length==1&&a[0]=="--relay")return Relay();if(a.Length!=4||a[0]!="--companion"||Session()!=1||!Environment.UserInteractive)return 3;Application.EnableVisualStyles();Application.Run(new BrowserCompanion(a[1],a[2],a[3]));return 0;}catch{Console.Error.WriteLine("BROWSER_COMPANION_DENIED");return 1;}}
+ p.Connect(15000);uint s;if(!GetNamedPipeServerSessionId(p.SafePipeHandle,out s)||s!=1||!SameUserServer(p.SafePipeHandle))throw new IOException("SERVER_IDENTITY");Write(p,maintenance?"BYL_MAINTENANCE_V1":"BYL_BROWSER_PLAN_V1");Write(p,envelope);Console.WriteLine(Read(p));Console.Out.Flush();Console.WriteLine(Read(p,300000));Console.Out.Flush();return 0;}}
+ [STAThread]static int Main(string[] a){try{if(a.Length==1&&a[0]=="--relay")return Relay(false);if(a.Length==1&&a[0]=="--maintenance-relay")return Relay(true);if(a.Length!=4||a[0]!="--companion"||Session()!=1||!Environment.UserInteractive)return 3;Application.EnableVisualStyles();Application.Run(new BrowserCompanion(a[1],a[2],a[3]));return 0;}catch{Console.Error.WriteLine("BROWSER_COMPANION_DENIED");return 1;}}
 }

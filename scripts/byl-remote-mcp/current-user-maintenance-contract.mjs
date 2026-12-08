@@ -86,6 +86,7 @@ export function verifyBrowserPackageBytes(bytes,verifiedRelease){
  return true;
 }
 const codes=Object.freeze({
+ PENDING:['REQUEST_ACCEPTED'],
  COMPLETED:['STATUS_OK','BROWSER_LAUNCH_PASS','BROWSER_REPAIR_PASS'],
  FAILED:['BROWSER_LAUNCH_FAILED','BROWSER_REPAIR_FAILED','MAINTENANCE_FAILED'],
  REVOKED:['AUTHORIZATION_LOST']
@@ -95,12 +96,12 @@ export function createMaintenanceReceipt({request,event,resultCode,receiptKey,no
  if(!id(b?.id)||b.device!==DEVICE||b.session!==1||!hash(b.principalHash)||!hash(request.requestDigest)||!codes[event]?.includes(resultCode))deny();
  return signed('BYL-DC-MAINTENANCE-RECEIPT-V1',RECEIPT,{v:1,id:b.id,device:b.device,session:b.session,principalHash:b.principalHash,requestDigest:request.requestDigest,event,resultCode,at:now},receiptKey);
 }
-export function verifyMaintenanceReceipt(envelope,{receiptPublicKey,request,now=Date.now()}={}){
+export function verifyMaintenanceReceipt(envelope,{receiptPublicKey,request,event,now=Date.now()}={}){
  try{
  const b=verified('BYL-DC-MAINTENANCE-RECEIPT-V1',RECEIPT,envelope,receiptPublicKey),r=request.body;
  const success={maintenance_status:'STATUS_OK',maintenance_browser_diagnose:'BROWSER_LAUNCH_PASS',maintenance_browser_repair:'BROWSER_REPAIR_PASS'};
  return b.v===1&&b.id===r.id&&b.device===DEVICE&&b.session===1&&b.principalHash===r.principalHash&&b.requestDigest===request.requestDigest&&
- integer(b.at)&&b.at>=r.issued&&b.at<=now+5000&&codes[b.event]?.includes(b.resultCode)===true&&
+ (event===undefined||b.event===event)&&integer(b.at)&&b.at>=r.issued&&b.at<=now+5000&&codes[b.event]?.includes(b.resultCode)===true&&
  (b.event!=='COMPLETED'||b.resultCode===success[r.action]);
  }catch{return false;}
 }

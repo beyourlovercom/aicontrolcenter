@@ -8,6 +8,7 @@ on:
       - 'scripts/byl-remote-mcp/browser-approved-*.mjs'
       - 'scripts/byl-remote-mcp/browser-relay-*.mjs'
       - 'scripts/byl-remote-mcp/current-user-maintenance-*.mjs'
+      - 'scripts/byl-remote-mcp/MaintenanceBrowserHelper.V1.cs'
       - 'scripts/byl-remote-mcp/BrowserRelayService.V1.cs'
       - 'scripts/byl-remote-mcp/BrowserCompanion.V1.cs'
       - 'scripts/byl-remote-mcp/agent-release-v1/**'
@@ -48,7 +49,7 @@ jobs:
           node --test
           scripts/byl-remote-mcp/official-parity-*.test.mjs
           scripts/byl-remote-mcp/browser-approved-plan.test.mjs
-          scripts/byl-remote-mcp/current-user-maintenance-contract.test.mjs
+          scripts/byl-remote-mcp/current-user-maintenance-*.test.mjs
           scripts/byl-remote-mcp/browser-relay-local-binding.test.mjs
           scripts/byl-remote-mcp/agent-release-v1/agent-integration.test.mjs
           scripts/byl-remote-mcp/remote-v2-live-health.test.mjs
@@ -66,7 +67,7 @@ jobs:
         run: |
           $src = Get-Content BrowserCompanion.V1.cs -Raw
           $pins = [regex]::Matches($src, 'Pin\(dir,"([^"]+)","([A-F0-9]{64})"\)')
-          if ($pins.Count -ne 6) { throw 'SOURCE_PIN_COUNT' }
+          if ($pins.Count -ne 10) { throw 'SOURCE_PIN_COUNT' }
           foreach ($pin in $pins) {
             $actual = (Get-FileHash -LiteralPath $pin.Groups[1].Value -Algorithm SHA256).Hash
             if ($actual -ne $pin.Groups[2].Value) { throw 'SOURCE_PIN_MISMATCH' }
@@ -74,6 +75,9 @@ jobs:
           & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:"$env:RUNNER_TEMP\BrowserCompanion.V1.exe" BrowserCompanion.V1.cs
           if ($LASTEXITCODE -ne 0) { throw 'COMPILE_FAILED' }
           Write-Host 'UNSIGNED_SOURCE_COMPILE_PASS — NOT DEPLOYABLE'
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:"$env:RUNNER_TEMP\MaintenanceBrowserHelper.V1.exe" MaintenanceBrowserHelper.V1.cs
+          if ($LASTEXITCODE -ne 0) { throw 'MAINTENANCE_HELPER_COMPILE_FAILED' }
+          Write-Host 'UNSIGNED_MAINTENANCE_HELPER_COMPILE_PASS — NOT DEPLOYABLE'
           $relaySrc = Get-Content BrowserRelayService.V1.cs -Raw
           $relayPins = [regex]::Matches($relaySrc, 'Pin\(dir,"([^"]+)","([A-F0-9]{64})"\)')
           if ($relayPins.Count -ne 4) { throw 'RELAY_PIN_COUNT' }
