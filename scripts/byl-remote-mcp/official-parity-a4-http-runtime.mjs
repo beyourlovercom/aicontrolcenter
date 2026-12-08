@@ -37,7 +37,7 @@ export function createCredentialFreeOAuthHttpRuntime({
  bearerToken,allowedHosts,
  createMcpExpressApp,StreamableHTTPServerTransport,McpServer,z,
  agentGet,agentCall,canExposeRemoteCall,authorizeRemoteCall,
- listAuthorizedRemoteToolNames,getDeviceStatuses,auditLegacyOperation,auditOperation,browserPlanBindings,logger
+ listAuthorizedRemoteToolNames,getDeviceStatuses,auditLegacyOperation,auditOperation,browserPlanBindings,maintenanceBindings,logger
 }={}){
  if(!env||typeof env!=='object'||Array.isArray(env)||
     env.BYL_MCP_STAGING!=='0'||env.BYL_MCP_OAUTH_COMPAT_CANDIDATE!=='1'||
@@ -72,6 +72,8 @@ export function createCredentialFreeOAuthHttpRuntime({
     typeof auditLegacyOperation!=='function'||
     (env.BYL_MCP_PARITY_CORE_READ_ENABLED==='1'&&typeof auditOperation!=='function')||
     ![undefined,'0','1'].includes(env.BYL_MCP_BROWSER_MVP_ENABLED)||
+    ![undefined,'0','1'].includes(env.BYL_MCP_USER_MAINTENANCE_ENABLED)||
+    (env.BYL_MCP_USER_MAINTENANCE_ENABLED==='1'&&(env.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED!=='1'||typeof maintenanceBindings?.resolvePolicy!=='function'||typeof maintenanceBindings?.rememberRequest!=='function'||typeof maintenanceBindings?.readRequest!=='function'||maintenanceBindings?.signingKey?.type!=='private'||maintenanceBindings.signingKey.asymmetricKeyType!=='ed25519'||maintenanceBindings?.receiptPublicKey?.type!=='public'||maintenanceBindings.receiptPublicKey.asymmetricKeyType!=='ed25519'))||
     (env.BYL_MCP_BROWSER_MVP_ENABLED==='1'&&env.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED!=='1')||
     (env.BYL_MCP_BROWSER_MVP_ENABLED==='1'&&(typeof browserPlanBindings?.resolveScope!=='function'||typeof browserPlanBindings?.verifyPendingReceipt!=='function'||browserPlanBindings?.signingKey?.type!=='private'||browserPlanBindings.signingKey.asymmetricKeyType!=='ed25519'))||
     typeof z?.string!=='function')
@@ -113,7 +115,7 @@ export function createCredentialFreeOAuthHttpRuntime({
    ({server}=createCredentialFreeOAuthToolSurface({
     McpServer,z,principal:req.bylPrincipal,
     agentGet,agentCall,canExposeRemoteCall,authorizeRemoteCall,
-    listAuthorizedRemoteToolNames,getDeviceStatuses,auditLegacyOperation,auditOperation,browserPlanBindings,env
+    listAuthorizedRemoteToolNames,getDeviceStatuses,auditLegacyOperation,auditOperation,browserPlanBindings,maintenanceBindings,env
    }));
    transport=new StreamableHTTPServerTransport({
     sessionIdGenerator:undefined,enableJsonResponse:true

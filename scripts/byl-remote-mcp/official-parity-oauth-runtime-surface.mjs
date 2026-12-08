@@ -13,6 +13,7 @@ import {registerOAuthParityCore} from './official-parity-oauth-hook.mjs';
 import {normalizeApprovedRemoteCall} from './official-parity-terminal-compat.mjs';
 import {filterDiscoveredAgentTools} from './official-parity-operator-tool-discovery.mjs';
 import {approvedBrowserDeviceIds} from './browser-approved-plan.mjs';
+import {MAINTENANCE_PUBLIC_NAMES,isMaintenanceReservedName,createMaintenanceGateway} from './current-user-maintenance-gateway.mjs';
 import {BROWSER_PLAN_TOOL,BROWSER_PLAN_STATUS,BROWSER_PLAN_CANCEL,isBrowserReservedName,isBrowserInternalName,createBrowserPlanSubmitter,createBrowserPlanQuery} from './browser-approved-submit.mjs';
 
 export const CANONICAL_DEVICE_IDS=Object.freeze([
@@ -29,7 +30,7 @@ function reply(value){
 export function createCredentialFreeOAuthToolSurface({
  McpServer,z,principal,agentGet,agentCall,
  canExposeRemoteCall,authorizeRemoteCall,listAuthorizedRemoteToolNames,
- getDeviceStatuses,auditLegacyOperation,auditOperation,browserPlanBindings,env={}
+ getDeviceStatuses,auditLegacyOperation,auditOperation,browserPlanBindings,maintenanceBindings,env={}
 }={}){
  if(typeof McpServer!=='function'||typeof z?.string!=='function'||
     typeof z?.record!=='function'||typeof z?.unknown!=='function'||
@@ -54,6 +55,10 @@ export function createCredentialFreeOAuthToolSurface({
  const enabledDeviceIds=browserEnabled?approvedBrowserDeviceIds(browserPlanBindings?.enabledDeviceIds):[];
  const browserSubmit=browserEnabled?createBrowserPlanSubmitter({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,resolveScope:browserPlanBindings?.resolveScope,signingKey:browserPlanBindings?.signingKey,verifyPendingReceipt:browserPlanBindings?.verifyPendingReceipt,enabledDeviceIds,agentCall}):null;
  const browserQuery=browserEnabled?createBrowserPlanQuery({principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,agentCall,receiptPublicKey:browserPlanBindings?.receiptPublicKey,receiptPublicKeyForDevice:browserPlanBindings?.receiptPublicKeyForDevice,enabledDeviceIds}):null;
+ if(![undefined,'0','1'].includes(env?.BYL_MCP_USER_MAINTENANCE_ENABLED))throw Error('MAINTENANCE_FLAG_INVALID');
+ const maintenanceEnabled=env?.BYL_MCP_USER_MAINTENANCE_ENABLED==='1';
+ if(maintenanceEnabled&&env?.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED!=='1')throw Error('MAINTENANCE_DISCOVERY_REQUIRED');
+ const maintenance=maintenanceEnabled?createMaintenanceGateway({...maintenanceBindings,principal,canExposeRemoteCall,authorizeRemoteCall,auditOperation:auditLegacyOperation,agentCall}):null;
  const liveStatusEnabled=env?.BYL_MCP_DEVICE_LIVE_STATUS_ENABLED==='1';
  const discoveryFilterEnabled=env?.BYL_MCP_OPERATOR_DISCOVERY_FILTER_ENABLED==='1';
  const devices=new Set(CANONICAL_DEVICE_IDS);
@@ -89,8 +94,10 @@ export function createCredentialFreeOAuthToolSurface({
   // Never enable filtering until private policy implements its name resolver.
   // Existing internal Bearer bypasses OAuth Operator authorization by design;
   // preserve its historical Agent inventory when the OAuth filter is enabled.
-  if(!discoveryFilterEnabled||principal.kind==='internal')
-   return reply(await agentGet(id,'/v1/tools'));
+  if(!discoveryFilterEnabled||principal.kind==='internal'){
+   const legacy=await agentGet(id,'/v1/tools');
+   return reply(Array.isArray(legacy?.tools)?{...legacy,tools:legacy.tools.filter(t=>!isMaintenanceReservedName(t?.name))}:legacy);
+  }
   if(!legacyOperatorVisible||principal.canOperate!==true)return reply({tools:[]});
   const agentReply=await agentGet(id,'/v1/tools');
   const discovered=filterDiscoveredAgentTools({agentReply,principal,deviceId:id,
@@ -106,6 +113,8 @@ export function createCredentialFreeOAuthToolSurface({
    discovered.tools=discovered.tools.filter(t=>!isBrowserReservedName(t.name));
    for(const entry of entries)if(names.has(entry.name))discovered.tools.push(entry);
   }
+  discovered.tools=discovered.tools.filter(t=>!isMaintenanceReservedName(t.name));
+  if(maintenance?.allowed(id)){const names=new Set(listAuthorizedRemoteToolNames(principal,id));for(const name of MAINTENANCE_PUBLIC_NAMES)if(names.has(name))discovered.tools.push({name,description:'Locally enrolled, signed current-user DC maintenance only; pending is not completion.'});}
   return reply(discovered);
  });
  if(legacyOperatorVisible)server.registerTool('remote_call',{
@@ -117,6 +126,7 @@ export function createCredentialFreeOAuthToolSurface({
   }
  },async({deviceId,name,arguments:args})=>{
   const id=safeDevice(deviceId);
+  if(isMaintenanceReservedName(name)){if(!maintenance||!MAINTENANCE_PUBLIC_NAMES.includes(name))throw Error('MAINTENANCE_DIRECT_DISPATCH_DENIED');return reply(await maintenance.call(id,name,args||{}));}
   if(name===BROWSER_PLAN_TOOL){if(!browserSubmit)throw Error('BROWSER_MVP_DISABLED');return reply(await browserSubmit(id,args||{}));}
   if(name===BROWSER_PLAN_STATUS||name===BROWSER_PLAN_CANCEL){if(!browserQuery)throw Error('BROWSER_MVP_DISABLED');return reply(await browserQuery(id,name,args||{}));}
   if(isBrowserInternalName(name)||(browserEnabled&&enabledDeviceIds.includes(id)&&isBrowserReservedName(name)))throw Error('BROWSER_DIRECT_DISPATCH_DENIED');
