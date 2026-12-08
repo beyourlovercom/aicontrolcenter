@@ -64,3 +64,21 @@ test('each Windows enrollment uses its own device-bound plan and receipt',async(
   await mismatch.submit();mismatch.s.local.heartbeat();await assert.rejects(()=>mismatch.s.local.authorizePolicy(mismatch.id()));assert.equal(mismatch.opens(),0);
  }
 });
+
+import {createScopedBrowserDriver} from './browser-approved-driver.mjs';
+function driverUploadProbe({confirmation=true,failBuffer=false}={}){
+ const manifest=structuredClone(m);
+ if(confirmation){manifest.targets.home='https://example.test/wp-admin/media-new.php';manifest.uploadConfirmation={mode:'wordpress-media',elementId:'upload',timeoutMs:1000};}
+ const calls=[];const page={url:()=> 'about:blank',isClosed:()=>false,_client:()=>({send:async(name,args)=>{calls.push([name,args]);if(failBuffer)throw Error('BUFFER_UNSUPPORTED');}}),setRequestInterception:async v=>{calls.push(['interception',v]);},on:()=>{}};
+ const browser={close:async()=>{calls.push(['close']);}};
+ return {calls,open:()=>createScopedBrowserDriver({manifest,page,browser,fileRoot:process.cwd(),active:()=>true})};
+}
+test('upload confirmation enables bounded durable response storage before navigation',async()=>{
+ const p=driverUploadProbe();const d=await p.open();assert.deepEqual(p.calls,[['Network.configureDurableMessages',{maxTotalBufferSize:8388608,maxResourceBufferSize:524288}],['interception',true]]);await d.close();
+});
+test('unsupported durable response storage fails closed before any upload',async()=>{
+ const p=driverUploadProbe({failBuffer:true});await assert.rejects(p.open(),/BUFFER_UNSUPPORTED/);assert.deepEqual(p.calls,[['Network.configureDurableMessages',{maxTotalBufferSize:8388608,maxResourceBufferSize:524288}],['close']]);
+});
+test('ordinary browser plans do not require durable response storage',async()=>{
+ const p=driverUploadProbe({confirmation:false});const d=await p.open();assert.deepEqual(p.calls,[['interception',true]]);await d.close();
+});

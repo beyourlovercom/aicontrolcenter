@@ -74,7 +74,7 @@ export async function createScopedBrowserDriver({manifest,page,browser,fileRoot,
   if(u.origin!==origin||(main&&(!allowed.has(u.href)||r.frame()!==page.mainFrame()))){void r.abort().catch(()=>{});return;}
   void r.continue().catch(()=>{});
  }catch{void r.abort().catch(()=>{});}};
- try{guard();if(page.url()!=='about:blank')denied();await page.setRequestInterception(true);page.on('request',intercept);page.on('popup',p=>{void p.close().catch(()=>{});void close().catch(()=>{});});}
+ try{guard();if(page.url()!=='about:blank')denied();if(m.uploadConfirmation){await page._client().send('Network.configureDurableMessages',{maxTotalBufferSize:8388608,maxResourceBufferSize:524288});guard();}await page.setRequestInterception(true);page.on('request',intercept);page.on('popup',p=>{void p.close().catch(()=>{});void close().catch(()=>{});});}
  catch(e){await close().catch(()=>{});throw e;}
  const need=(name,key)=>{const s=m.elements[name]?.[key];if(!s)denied();return s;};
  async function approvedFiles(ids){
