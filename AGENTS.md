@@ -8,6 +8,25 @@ OpenSpec, Codex sessions, runtime state, dashboards, local workspaces, caches, a
 
 No tool, agent, artifact, task checkbox, local session, or application state may authorize its own execution.
 
+## Andy GitHub Organization Governance V1.1
+
+Canonical contract: docs/00_Governance/ANDY-GITHUB-ORGANIZATION-GOVERNANCE-V1.1.md.
+
+ANDY_GITHUB_NEW_COMPANY_REPOSITORIES = ANDYORGAN_ONLY
+ANDY_GITHUB_HISTORICAL_REPOSITORY_AUTO_MIGRATION = FORBIDDEN
+ANDY_GITHUB_HISTORICAL_REPOSITORY_OWNER_NAME_URL_MUTATION = FORBIDDEN
+ANDY_GITHUB_HISTORICAL_GIT_REMOTE_REWRITE = FORBIDDEN
+AICC_REPOSITORY_AUTHORITY = 0
+
+- Create a new company repository directly under andyorgan/ only after an explicit Owner request confirms its exact name, purpose, and Public/Private classification.
+- Public is the default only for explicitly publishable, sanitized generic assets. Use Private for sensitive or uncertain projects.
+- AICC remains read-only/advisory for repository ownership; it must not create, transfer, rename, change visibility, or rewrite project locators/remotes. AICC currently has no repository-creation or repository-transfer endpoint, and this work package does not add one.
+- Historical repositories retain their existing Owner, name, URL, visibility, and local remotes. Never auto-migrate, batch-transfer, rename, or rewrite historical addresses.
+- A historical migration requires a complete dependency audit and separate explicit Owner authorization for that exact repository and plan.
+- Preserve existing AICC project registry locators exactly. The five repositories already transferred remain at their current locations; do not reverse-transfer them automatically.
+- A PR, redirect, or organization membership does not grant repository migration or production deployment authority. Existing executor, PR, merge, security, and release gates remain unchanged.
+- This policy is effective only after Owner-approved merge to canonical GitHub main; a candidate branch or Draft PR is not active policy.
+
 ## DC Primary Executor Governance V3 — isolated Dev candidate ONLY
 
 Owner-approved scoped Work Package: `AICC-EXECUTOR-DC-PRIMARY-V3`.
