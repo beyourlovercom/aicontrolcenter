@@ -5,7 +5,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,realp
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {MAINTENANCE_ACTIONS,issueBrowserRelease,browserReleaseDigest,issueMaintenanceRequest,verifyMaintenanceRequest,verifyMaintenanceReceipt} from './current-user-maintenance-contract.mjs';
-import {createMaintenanceWorker} from './current-user-maintenance-worker.mjs';
+import {createMaintenanceWorker,recoverMaintenanceSwitch} from './current-user-maintenance-worker.mjs';
 
 const now=1796692400000;
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -17,7 +17,7 @@ function setup(t,overrides={}){
  const root=realpathSync(mkdtempSync(join(tmpdir(),'byl-maintenance-test-')));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const state=join(root,'state'),work=join(state,'maintenance'),staged=join(work,'staged'),used=join(work,'used');
- for(const p of [state,work,staged,used,join(state,'files'),join(state,'profile')])mkdirSync(p);
+ for(const p of [state,work,staged,used,join(work,'results'),join(state,'files'),join(state,'profile')])mkdirSync(p);
  const config={deviceId:'pairdoll-windows',stateDir:state,fileRoot:join(state,'files'),profileDir:join(state,'profile'),browserExecutable:join(root,'original','chrome.exe')};
  const cfgFile=join(state,'runtime-config.json'),original=Buffer.from(JSON.stringify(config));
  writeFileSync(cfgFile,original);
@@ -43,8 +43,9 @@ test('real filesystem status receipt, durable audit and replay across worker rec
  f.check(e,r,'COMPLETED','STATUS_OK');
  assert.equal(readFileSync(join(f.used,e.body.id),'utf8'),r.body.requestDigest);
  const records=readFileSync(join(f.work,'audit.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
- assert.deepEqual(records.map(x=>x.event),['MAINTENANCE_ADMISSION','MAINTENANCE_TERMINAL']);
+ assert.deepEqual(records.map(x=>x.event),['MAINTENANCE_ADMISSION','MAINTENANCE_TERMINAL_PREPARE']);
  assert.equal(existsSync(join(f.work,'active.lock')),false);
+ assert.deepEqual(JSON.parse(readFileSync(join(f.work,'results',e.body.id+'.json'))),r);
  await assert.rejects(createMaintenanceWorker(f.deps).run(e));
  assert.equal(f.calls.probe,0);assert(readFileSync(f.cfgFile).equals(f.original));
 });
@@ -111,4 +112,23 @@ test('reparse candidate is rejected even when adapter reports exact path', {skip
   const dir=join(dest,'chrome-win64');mkdirSync(dir);const executable=join(dir,'chrome.exe'),external=join(f.root,'external');writeFileSync(external,'fixture');symlinkSync(external,executable);return {executable};
  }});
  f.check(e,await w.run(e),'FAILED','BROWSER_REPAIR_FAILED');assert.equal(f.calls.probe,0);assert(readFileSync(f.cfgFile).equals(f.original));
+});
+
+test('interrupted repair recovery restores the original config unless a verified durable terminal committed',async t=>{
+ const f=setup(t),e=f.request('maintenance_browser_repair'),r=await f.worker.run(e);
+ const resultPath=join(f.work,'results',e.body.id+'.json'),lock=join(f.work,'active.lock');
+ const committed=readFileSync(f.cfgFile);
+ writeFileSync(lock,e.body.id);
+ const options={stateDir:f.state,receiptPublicKey:receipt.publicKey,confirmExclusiveLocalRecovery:()=>true,clock:()=>now};
+ assert.throws(()=>recoverMaintenanceSwitch({...options,confirmExclusiveLocalRecovery:()=>false}));
+ assert.equal(recoverMaintenanceSwitch(options).state,'COMMITTED');assert(readFileSync(f.cfgFile).equals(committed));
+ // Simulate process loss after config rename but before the durable receipt.
+ writeFileSync(lock,e.body.id);rmSync(resultPath);
+ assert.equal(recoverMaintenanceSwitch(options).state,'RESTORED');assert(readFileSync(f.cfgFile).equals(f.original));
+});
+test('recovery denies unrelated config drift and leaves stale lock in place',async t=>{
+ const f=setup(t),e=f.request('maintenance_browser_repair');await f.worker.run(e);
+ const lock=join(f.work,'active.lock');writeFileSync(lock,e.body.id);writeFileSync(f.cfgFile,JSON.stringify({...f.config,unexpected:true}));
+ assert.throws(()=>recoverMaintenanceSwitch({stateDir:f.state,receiptPublicKey:receipt.publicKey,confirmExclusiveLocalRecovery:()=>true,clock:()=>now}));
+ assert(existsSync(lock));
 });

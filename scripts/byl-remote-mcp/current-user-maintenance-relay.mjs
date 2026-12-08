@@ -3,7 +3,7 @@
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFileSync,lstatSync,realpathSync} from 'node:fs';
-import {isAbsolute,basename} from 'node:path';
+import {isAbsolute,basename,join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {MAINTENANCE_ACTIONS} from './current-user-maintenance-contract.mjs';
 
@@ -13,9 +13,21 @@ const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
 const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
 const exact=(v,ks)=>plain(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
-export function createMaintenanceAgentRelay({executable,executableSha256,spawnImpl=spawn,clock=Date.now}={}){
+export function createMaintenanceAgentRelay({executable,executableSha256,resultDir,spawnImpl=spawn,clock=Date.now}={}){
  if(typeof executable!=='string'||!isAbsolute(executable)||basename(executable).toLowerCase()!=='browsercompanion.v1.exe'||!hash(executableSha256)||typeof spawnImpl!=='function'||typeof clock!=='function')deny();
+ if(typeof resultDir!=='string'||!isAbsolute(resultDir)||!lstatSync(resultDir).isDirectory()||lstatSync(resultDir).isSymbolicLink()||realpathSync(resultDir).toLowerCase()!==resultDir.toLowerCase())deny();
  let current=null,closed=false;
+ function stored(a){
+  if(!exact(a,['id','principalHash'])||!id(a.id)||!hash(a.principalHash))deny();
+  const file=join(resultDir,a.id+'.json');
+  try{
+   const f=lstatSync(file);
+   if(!f.isFile()||f.isSymbolicLink()||f.nlink!==1||f.size<1||f.size>16384||realpathSync(file).toLowerCase()!==file.toLowerCase())deny();
+   const r=JSON.parse(readFileSync(file,'utf8')),b=r?.body;
+   if(!b||b.id!==a.id||b.principalHash!==a.principalHash||b.device!=='pairdoll-windows'||b.session!==1||!['COMPLETED','FAILED','REVOKED'].includes(b.event))deny();
+   return r;
+  }catch(e){if(e.code==='ENOENT')return null;throw e;}
+ }
  const stop=r=>{if(r?.child&&!r.child.killed)r.child.kill();};
  const match=a=>{if(!exact(a,['id','principalHash'])||!id(a.id)||!hash(a.principalHash)||!current||current.id!==a.id||current.principalHash!==a.principalHash)deny();return current;};
  function pin(){
@@ -44,7 +56,7 @@ export function createMaintenanceAgentRelay({executable,executableSha256,spawnIm
     if(r.done||Buffer.byteLength(line)>16384||++n>2)deny();
     const m=JSON.parse(line);
     if(n===1){if(!bound(m)||m.body.event!=='PENDING'||m.body.resultCode!=='REQUEST_ACCEPTED')deny();r.pending=m;clearTimeout(pendingTimer);settled=true;ok(m);}
-    else{if(!bound(m?.receipt)||!['COMPLETED','FAILED','REVOKED'].includes(m.receipt.body.event))deny();r.terminal=m.receipt;r.done=true;clearTimeout(deadline);clearTimeout(pendingTimer);}
+    else{if(!bound(m?.receipt)||!['COMPLETED','FAILED','REVOKED'].includes(m.receipt.body.event))deny();const persisted=stored({id:r.id,principalHash:r.principalHash});if(!persisted||JSON.stringify(persisted)!==JSON.stringify(m.receipt))deny();r.terminal=persisted;r.done=true;clearTimeout(deadline);clearTimeout(pendingTimer);}
    }catch{bad();}});
    child.on('close',()=>{clearTimeout(deadline);clearTimeout(pendingTimer);r.done=true;if(!settled){settled=true;fail(Error('MAINTENANCE_RELAY_DISCONNECTED'));}});
    child.stdin.end(wire+'\n');
@@ -53,8 +65,11 @@ export function createMaintenanceAgentRelay({executable,executableSha256,spawnIm
  return Object.freeze({
   async callTool({name,arguments:a}){
    if(name===MAINTENANCE_AGENT_NAMES[0])return submit(a);
+   if(!MAINTENANCE_AGENT_NAMES.slice(1).includes(name))deny();
+   const terminal=stored(a);if(terminal)return {receipt:terminal};
+   if(name===MAINTENANCE_AGENT_NAMES[1]&&(!current||current.id!==a.id))return {state:'DISCONNECTED_UNVERIFIED',id:a.id};
    const r=match(a);
-   if(name===MAINTENANCE_AGENT_NAMES[1])return r.terminal?{receipt:r.terminal}:{state:r.done?'DISCONNECTED_UNVERIFIED':'PENDING',id:r.id};
+   if(name===MAINTENANCE_AGENT_NAMES[1])return {state:r.done?'DISCONNECTED_UNVERIFIED':'PENDING',id:r.id};
    if(name===MAINTENANCE_AGENT_NAMES[2]){stop(r);return {state:'CANCEL_REQUESTED_UNVERIFIED',id:r.id};}
    deny();
   },

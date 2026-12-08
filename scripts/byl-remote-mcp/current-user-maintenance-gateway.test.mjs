@@ -110,7 +110,7 @@ test('relay fixed executable hash, mode and requester binding; unsigned frame ne
  const e=issueMaintenanceRequest({principal,policy:f.policy,action:'maintenance_status',signingKey:f.gateway.privateKey});
  const r=verifyMaintenanceRequest(e,{policy:f.policy,publicKey:f.gateway.publicKey,localUserBinding:f.policy.userBinding,localSession:1,localUnlocked:true});
  let child,spawns=0;
- const relay=createMaintenanceAgentRelay({executable:exe,executableSha256:sha,spawnImpl:(p,args,opt)=>{
+ const relay=createMaintenanceAgentRelay({executable:exe,executableSha256:sha,resultDir:root,spawnImpl:(p,args,opt)=>{
   spawns++;assert.equal(p,exe);assert.deepEqual(args,['--maintenance-relay']);assert.equal(opt.shell,false);
   child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();
   child.killed=false;child.kill=()=>{child.killed=true;child.emit('close',0);};
@@ -121,8 +121,14 @@ test('relay fixed executable hash, mode and requester binding; unsigned frame ne
  assert.equal(spawns,0);
  const p=await relay.callTool({name:MAINTENANCE_AGENT_NAMES[0],arguments:{envelope:e}});assert.equal(p.body.event,'PENDING');
  await assert.rejects(relay.callTool({name:MAINTENANCE_AGENT_NAMES[1],arguments:{id:e.body.id,principalHash:'f'.repeat(64)}}));
- child.stdout.write(JSON.stringify({receipt:createMaintenanceReceipt({request:r,event:'COMPLETED',resultCode:'STATUS_OK',receiptKey:f.receipt.privateKey})})+'\n');
+ const terminal=createMaintenanceReceipt({request:r,event:'COMPLETED',resultCode:'STATUS_OK',receiptKey:f.receipt.privateKey});
+ writeFileSync(join(root,e.body.id+'.json'),JSON.stringify(terminal));
+ child.stdout.write(JSON.stringify({receipt:terminal})+'\n');
  assert.equal((await relay.callTool({name:MAINTENANCE_AGENT_NAMES[1],arguments:{id:e.body.id,principalHash:principal.subjectHash}})).receipt.body.event,'COMPLETED');
+ const restarted=createMaintenanceAgentRelay({executable:exe,executableSha256:sha,resultDir:root,spawnImpl:()=>{throw Error('MUST_NOT_SPAWN');}});
+ t.after(()=>restarted.close());
+ assert.deepEqual(await restarted.callTool({name:MAINTENANCE_AGENT_NAMES[1],arguments:{id:e.body.id,principalHash:principal.subjectHash}}),{receipt:terminal});
+ await assert.rejects(restarted.callTool({name:MAINTENANCE_AGENT_NAMES[1],arguments:{id:e.body.id,principalHash:'f'.repeat(64)}}));
  writeFileSync(exe,'tampered fixture');
  await assert.rejects(relay.callTool({name:MAINTENANCE_AGENT_NAMES[0],arguments:{envelope:e}}));assert.equal(spawns,1);
 });

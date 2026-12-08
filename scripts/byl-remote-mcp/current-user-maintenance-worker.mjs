@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {openSync,writeFileSync,readFileSync,fsyncSync,closeSync,realpathSync,lstatSync,renameSync,unlinkSync,mkdirSync} from 'node:fs';
 import {join,dirname,resolve,isAbsolute} from 'node:path';
-import {admitMaintenanceRequest,createMaintenanceReceipt,verifyBrowserRelease,verifyBrowserPackageBytes} from './current-user-maintenance-contract.mjs';
+import {admitMaintenanceRequest,createMaintenanceReceipt,verifyBrowserRelease,verifyBrowserPackageBytes,verifyMaintenanceReceipt} from './current-user-maintenance-contract.mjs';
 
 const deny=()=>{throw Error('MAINTENANCE_RUNTIME_DENIED');};
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -40,7 +40,7 @@ export function createMaintenanceWorker({stateDir,gatewayPublicKey,receiptKey,re
  browserProbe,stageApprovedBrowser,clock=Date.now}={}){
  const state=realDir(stateDir);
  if([localIdentity,browserProbe,stageApprovedBrowser,clock].some(f=>typeof f!=='function')||gatewayPublicKey?.type!=='public'||receiptKey?.type!=='private'||receiptKey.asymmetricKeyType!=='ed25519')deny();
- const work=realDir(join(state,'maintenance')),used=realDir(join(work,'used')),staged=realDir(join(work,'staged'));
+ const work=realDir(join(state,'maintenance')),used=realDir(join(work,'used')),staged=realDir(join(work,'staged')),results=realDir(join(work,'results'));
  const policy=join(work,'policy.json'),auditFile=join(work,'audit.jsonl'),lock=join(work,'active.lock');
  const audit=row=>{log(auditFile,{...row,at:clock()});return true;};
  const readPolicy=()=>{try{return readJson(policy);}catch{return null;}};
@@ -52,11 +52,16 @@ export function createMaintenanceWorker({stateDir,gatewayPublicKey,receiptKey,re
   const admission=admitMaintenanceRequest({envelope,readPolicy,localIdentity,gatewayPublicKey,consumeOnce,audit,clock});
   const {request,check}=admission;
   const {action,id}=request.body;
-  let owned=false,rollback=null,finish=null,authorizationLost=false;
+  let owned=false,rollback=null,finish=null,authorizationLost=false,safeToUnlock=false;
   const guard=()=>{if(authorizationLost)deny();try{check();return true;}catch(e){authorizationLost=true;throw e;}};
   const terminal=(event,resultCode)=>{
    const receipt=createMaintenanceReceipt({request,event,resultCode,receiptKey,now:clock()});
-   audit({event:'MAINTENANCE_TERMINAL',id,receipt});return receipt;
+   // The result file is the durable commit marker. The audit entry before
+   // it is a candidate, not an externally queryable completion.
+   audit({event:'MAINTENANCE_TERMINAL_PREPARE',id,receipt});
+   if(event==='COMPLETED')guard();
+   durable(join(results,id+'.json'),JSON.stringify(receipt),'wx');
+   return receipt;
   };
   try{
    durable(lock,id,'wx');owned=true;guard();
@@ -99,6 +104,13 @@ export function createMaintenanceWorker({stateDir,gatewayPublicKey,receiptKey,re
     durable(backup,current.raw,'wx');
     const next=Buffer.from(JSON.stringify({...current.cfg,browserExecutable:expected,profileDir:profile}));
     durable(tmp,next,'wx');
+    // Persist the complete recovery intent before any config switch. Fixed
+    // file names derive from the already authenticated request ID.
+    durable(join(work,'config-expected-'+id+'.json'),next,'wx');
+    durable(join(work,'switch-intent-'+id+'.json'),JSON.stringify({v:1,id,request,oldDigest:sha(current.raw),newDigest:sha(next)}),'wx');
+    // Yield once so a queued stdio revocation can be observed; the host
+    // lease is also read synchronously by every guard.
+    await new Promise(resolve=>setImmediate(resolve));
     guard();audit({event:'MAINTENANCE_SWITCH_INTENT',id,oldDigest:sha(current.raw),newDigest:sha(next)});
     guard();
     if(!readBytes(current.cfgFile,65536).equals(current.raw))deny();
@@ -109,16 +121,49 @@ export function createMaintenanceWorker({stateDir,gatewayPublicKey,receiptKey,re
      if(!readBytes(current.cfgFile,65536).equals(current.raw))deny();
     };
     if(!readBytes(current.cfgFile,65536).equals(next))deny();
+    await new Promise(resolve=>setImmediate(resolve));
     guard();finish=terminal('COMPLETED','BROWSER_REPAIR_PASS');
     rollback=null;
    }else deny();
-   return finish;
+   safeToUnlock=true;return finish;
   }catch(e){
    if(rollback){rollback();rollback=null;audit({event:'MAINTENANCE_ROLLBACK',id});}
    let revoked=false;try{guard();}catch{revoked=true;}
    // No success receipt on a failed audit or ambiguous rollback.
-   return terminal(revoked?'REVOKED':'FAILED',revoked?'AUTHORIZATION_LOST':action==='maintenance_browser_repair'?'BROWSER_REPAIR_FAILED':action==='maintenance_browser_diagnose'?'BROWSER_LAUNCH_FAILED':'MAINTENANCE_FAILED');
-  }finally{if(owned){if(readBytes(lock,64).toString('utf8')!==id)deny();unlinkSync(lock);}}
+   const result=terminal(revoked?'REVOKED':'FAILED',revoked?'AUTHORIZATION_LOST':action==='maintenance_browser_repair'?'BROWSER_REPAIR_FAILED':action==='maintenance_browser_diagnose'?'BROWSER_LAUNCH_FAILED':'MAINTENANCE_FAILED');
+   safeToUnlock=true;return result;
+  }finally{if(owned&&safeToUnlock){if(readBytes(lock,64).toString('utf8')!==id)deny();unlinkSync(lock);}}
  }
  return Object.freeze({run});
+}
+
+// Local-only recovery primitive. No remote tool invokes this function.
+// An installer/recovery host must independently prove the previous worker
+// and browser children are stopped. Ambiguous state is never repaired blindly.
+export function recoverMaintenanceSwitch({stateDir,receiptPublicKey,confirmExclusiveLocalRecovery,clock=Date.now}={}){
+ if(typeof confirmExclusiveLocalRecovery!=='function'||confirmExclusiveLocalRecovery()!==true)deny();
+ const state=realDir(stateDir),work=realDir(join(state,'maintenance')),results=realDir(join(work,'results'));
+ const lock=join(work,'active.lock'),id=readBytes(lock,64).toString('utf8');
+ if(!/^[a-f0-9]{32}$/.test(id))deny();
+ const intent=readJson(join(work,'switch-intent-'+id+'.json'));
+ if(!exact(intent,['v','id','request','oldDigest','newDigest'])||intent.v!==1||intent.id!==id||
+  intent.request?.body?.id!==id||intent.request.body.device!=='pairdoll-windows'||intent.request.body.action!=='maintenance_browser_repair'||
+  !/^[a-f0-9]{64}$/.test(intent.oldDigest)||!/^[a-f0-9]{64}$/.test(intent.newDigest))deny();
+ const backup=readBytes(join(work,'config-before-'+id+'.json'),65536),expected=readBytes(join(work,'config-expected-'+id+'.json'),65536);
+ if(sha(backup)!==intent.oldDigest||sha(expected)!==intent.newDigest)deny();
+ const cfgFile=join(state,'runtime-config.json'),actual=readBytes(cfgFile,65536);
+ if(!actual.equals(backup)&&!actual.equals(expected))deny();
+ let receipt=null;
+ try{receipt=readJson(join(results,id+'.json'));}catch(e){if(e.code!=='ENOENT')throw e;}
+ if(receipt&&(!['COMPLETED','FAILED','REVOKED'].includes(receipt.body?.event)||!verifyMaintenanceReceipt(receipt,{receiptPublicKey,request:intent.request,now:clock()})))deny();
+ const committed=receipt?.body?.event==='COMPLETED';
+ if(committed&&!actual.equals(expected))deny();
+ if(!committed&&actual.equals(expected)){
+  const restore=join(work,'config-recovery-'+id+'.json');durable(restore,backup,'wx');
+  renameSync(restore,cfgFile);if(!readBytes(cfgFile,65536).equals(backup))deny();
+ }
+ log(join(work,'audit.jsonl'),{event:'MAINTENANCE_LOCAL_RECOVERY',id,outcome:committed?'COMMITTED':'RESTORED',at:clock()});
+ if(readBytes(lock,64).toString('utf8')!==id)deny();
+ unlinkSync(lock);
+ return {state:committed?'COMMITTED':'RESTORED',id};
 }
