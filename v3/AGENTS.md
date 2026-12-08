@@ -16,6 +16,18 @@ This file governs all work under `/v3` and overrides legacy V2 implementation as
 Project facts must come from `~/.aicc-v3/project.json` and the exact repository it names.
 Missing/invalid config must fail closed.
 
+## Andy GitHub Organization Governance V1.1
+
+Canonical contract: docs/00_Governance/ANDY-GITHUB-ORGANIZATION-GOVERNANCE-V1.1.md.
+
+ANDY_GITHUB_NEW_COMPANY_REPOSITORIES = ANDYORGAN_ONLY
+ANDY_GITHUB_HISTORICAL_REPOSITORY_AUTO_MIGRATION = FORBIDDEN
+ANDY_GITHUB_HISTORICAL_REPOSITORY_OWNER_NAME_URL_MUTATION = FORBIDDEN
+ANDY_GITHUB_HISTORICAL_GIT_REMOTE_REWRITE = FORBIDDEN
+AICC_REPOSITORY_AUTHORITY = 0
+
+New company repositories must be created directly under andyorgan/ only after an explicit Owner request and visibility classification. Existing project configuration and repository identities must remain unchanged. V3 must never automatically transfer, rename, or rewrite a historical repository URL or Git remote. AICC remains read-only for repository ownership. Any historical migration requires a separate complete dependency audit and explicit Owner approval for that exact repository.
+
 ## Delivery
 
 One implementation executor per worktree.
