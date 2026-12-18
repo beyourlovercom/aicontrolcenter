@@ -22,13 +22,13 @@
     </aside>
     <main class="main">
       <header class="topbar">
-        <div><h1>Remote MCP 控制中心</h1><p>查看三台设备的 Desktop Commander 在线状态与恢复能力。</p></div>
+        <div><h1>Remote MCP 控制中心</h1><p>查看所有已注册设备的 Desktop Commander 在线状态与恢复能力。</p></div>
         <button id="refreshBtn" class="primary">立即检查</button>
       </header>
       <section id="devicesView" class="view active">
         <div class="summary-grid">
           <article class="summary-card"><span>Gateway</span><strong id="gatewayStatus">检查中</strong><small id="gatewayLatency">—</small></article>
-          <article class="summary-card"><span>设备</span><strong id="deviceSummary">0 / 3</strong><small>Ready</small></article>
+          <article class="summary-card"><span>设备</span><strong id="deviceSummary">— / —</strong><small>Ready</small></article>
           <article class="summary-card"><span>Canary</span><strong id="canaryStatus">—</strong><small id="canaryChecks">等待数据</small></article>
         </div>
         <section class="panel">
@@ -62,6 +62,17 @@
     </main>
   </div>
   <div id="toast" class="toast"></div>
-  <script src="/control/app.js"></script>
+  <div id="recoveryModal" class="recovery-modal" aria-hidden="true">
+    <section class="recovery-card" role="dialog" aria-modal="true" aria-labelledby="recoveryTitle">
+      <div class="recovery-head">
+        <div><h2 id="recoveryTitle">离线设备恢复</h2><p id="recoveryShell" class="recovery-shell"></p></div>
+        <button id="closeRecoveryBtn" class="ghost" type="button">关闭</button>
+      </div>
+      <p id="recoveryInstructions" class="recovery-instructions"></p>
+      <pre id="recoveryCommand" class="recovery-command" tabindex="0"></pre>
+      <div class="recovery-footer"><span>执行完成后，返回控制中心点击「立即检查」。</span><button id="copyRecoveryBtn" class="primary" type="button">复制恢复命令</button></div>
+    </section>
+  </div>
+  <script type="module" src="/control/app.js"></script>
 </body>
 </html>

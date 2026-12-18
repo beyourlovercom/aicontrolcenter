@@ -1,0 +1,38 @@
+name: BYL DC offline recovery
+
+on:
+  pull_request:
+    branches:
+      - feature/byl-remote-mcp-v1
+    paths:
+      - '.github/workflows/byl-dc-offline-recovery.yml'
+      - 'docs/30_BYL_Remote_MCP/BYL-REMOTE-MCP-V1-CONTRACT.md'
+      - 'docs/60_Operations/work-packages/BYL-DC-OFFLINE-RECOVERY-001.md'
+      - 'openspec/changes/byl-dc-offline-recovery-001/**'
+      - 'scripts/byl-remote-mcp/control-center.mjs'
+      - 'scripts/byl-remote-mcp/control-center/**'
+      - 'scripts/byl-remote-mcp/device-router.mjs'
+      - 'scripts/byl-remote-mcp/device-router.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  focused-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check syntax
+        run: |
+          node --check scripts/byl-remote-mcp/control-center.mjs
+          node --check scripts/byl-remote-mcp/device-router.mjs
+          node --input-type=module --check < scripts/byl-remote-mcp/control-center/app.js
+          for file in scripts/byl-remote-mcp/control-center/*.mjs; do node --check "$file"; done
+      - name: Run focused regression
+        run: node --test scripts/byl-remote-mcp/control-center/*.test.mjs scripts/byl-remote-mcp/device-router.test.mjs

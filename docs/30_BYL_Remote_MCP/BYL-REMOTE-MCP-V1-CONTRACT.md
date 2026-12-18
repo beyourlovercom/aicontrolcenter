@@ -114,3 +114,15 @@ No automatic browser opening. No auth retry loop. No cross-device fallback.
 - Reconnect is a signed /v1/restart request; launchd / Windows watchdog restores the agent.
 - Local browser UAT PASS: three devices rendered, 3/3 ready, Canary PASS, endpoint visible.
 - Action UAT PASS: reconnect US, China, Windows all recovered to 26-tool healthy state.
+
+
+## R11 Offline Local Recovery Commands
+- When an Agent is unreachable, the authenticated control page exposes a fixed, device-specific local recovery command; the Gateway never executes that command remotely.
+- The Owner copies the command and runs it locally on the affected device, then returns to /control/ and refreshes status.
+- Recovery commands are generated only from the static device allowlist. They accept no caller-supplied shell, path, PID, URL, task name, or executable.
+- macOS recovery targets only the registered BYL Agent launchd label; it does not restart Gateway or Control Center.
+- In the Windows workstation profile, validate its local network identity, installed watchdog task and exact Agent path before local recovery.
+- In the dedicated Windows profile, validate its local network identity, installed supervisor/watchdog pair and exact Agent path before local recovery.
+- Commands never contain bearer tokens, passwords, private keys, or secret-store contents; they do not reinstall software, reset authorization, modify credentials, or reboot the computer.
+- A local listener result is an intermediate check only. Final recovery PASS requires the control page's Gateway-origin Agent health/tool probe to return healthy.
+- If the required Tailscale address, fixed task, launchd plist, or agent files are missing, the command fails closed and reports the missing prerequisite.
