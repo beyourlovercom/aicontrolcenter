@@ -3,20 +3,21 @@ import {readFileSync,existsSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash,sign} from 'node:crypto';
+import {probeAgentReadiness,waitForRestartReadiness} from './control-center/agent-readiness.mjs';
+import {getRecoveryCommand,loadControlDeployment} from './control-center/recovery-command.mjs';
+import {createRestartGate} from './control-center/restart-gate.mjs';
 
 const ROOT=dirname(fileURLToPath(import.meta.url));
 const HOST='127.0.0.1';
 const PORT=8793;
-const PRIVATE_KEY=readFileSync('/Users/a/.byl-remote-mcp/keys/gateway-ed25519-private.pem','utf8');
-const CANARY_LOG='/Users/a/.byl-remote-mcp/cutover-canary.jsonl';
-const CONTROL_PASSWORD=process.env.BYL_CONTROL_PASSWORD||'';
-const SESSION_KEY=createHash('sha256').update(CONTROL_PASSWORD+readFileSync('/Users/a/.byl-remote-mcp/gateway.token','utf8')).digest('hex');
+const DEPLOYMENT=loadControlDeployment(process.env.BYL_CONTROL_DEPLOYMENT_FILE);
+const PRIVATE_KEY=readFileSync(DEPLOYMENT.signingKeyFile,'utf8');
+const CANARY_LOG=DEPLOYMENT.canaryLogFile;
+const CONTROL_PASSWORD=process.env.BYL_CONTROL_PASSWORD;
+if(!CONTROL_PASSWORD)throw new Error('Control Center requires an operator-provisioned password');
+const SESSION_KEY=createHash('sha256').update(CONTROL_PASSWORD+readFileSync(DEPLOYMENT.sessionSeedFile,'utf8')).digest('hex');
 
-const DEVICES=Object.freeze({
-  'us-macmini':{name:'US Mac mini',subtitle:'美国网关机',upstream:'http://127.0.0.1:8791'},
-  'china-mac':{name:'China Mac',subtitle:'中国主力 Mac',upstream:'http://100.102.15.40:8791'},
-  'windows':{name:'Windows',subtitle:'YST-241030SSD',upstream:'http://100.87.29.56:8791'}
-});
+const DEVICES=DEPLOYMENT.devices;
 
 function sha(body){return createHash('sha256').update(body).digest('hex');}
 function signedHeaders(method,path,body){
@@ -79,18 +80,24 @@ function extractConfig(result){
   if(textNode){try{return JSON.parse(textNode);}catch{}}
   return {};
 }
+function probeDevice(device){
+  return probeAgentReadiness(()=>agentHealth(device),()=>agentCall(device,'/v1/call',{name:'get_config',arguments:{}}),extractConfig);
+}
 async function deviceStatus(id,device){
-  const health=await agentHealth(device);
-  let config={};
-  if(health.ok){
-    try{config=extractConfig(await agentCall(device,'/v1/call',{name:'get_config',arguments:{}}));}catch{}
+  const probe=()=>probeDevice(device);
+  let readiness=await probe();
+  if(device.extraReadinessRetries>0&&!readiness.ok){
+    await new Promise(resolve=>setTimeout(resolve,500));
+    readiness=await probe();
   }
+  const {health,config}=readiness;
   return {
     id,name:device.name,subtitle:device.subtitle,
-    online:health.ok,latencyMs:health.latencyMs,toolCount:health.toolCount,
+    online:readiness.ok,healthResponded:Boolean(health.ok),latencyMs:health.latencyMs,toolCount:health.toolCount,
     version:config.version||'—',
     platform:config.systemInfo?.platform||'—',
-    lastSeen:health.ok?new Date().toISOString():null
+    lastSeen:readiness.ok?new Date().toISOString():null,
+    recovery:readiness.ok?null:getRecoveryCommand(DEPLOYMENT,id)
   };
 }
 function canarySummary(){
@@ -108,25 +115,30 @@ async function fullStatus(req){
   let gateway={ok:false,latencyMs:null};
   const started=Date.now();
   try{
-    const r=await fetch('http://127.0.0.1:8790/healthz',{signal:AbortSignal.timeout(3000)});
+    const r=await fetch(DEPLOYMENT.gatewayHealthUrl,{signal:AbortSignal.timeout(3000)});
     gateway={ok:r.ok,latencyMs:Date.now()-started};
   }catch{}
   const user=String(req.headers['cf-access-authenticated-user-email']||'Local UAT');
   return {generatedAt:new Date().toISOString(),user,gateway,devices:entries,canary:canarySummary()};
 }
 async function restartDevice(id){
-  const device=DEVICES[id];
+  const device=Object.hasOwn(DEVICES,id)?DEVICES[id]:null;
   if(!device)return {ok:false,status:404,error:'DEVICE_UNKNOWN'};
   const before=await agentHealth(device);
   if(!before.ok)return {ok:false,status:409,error:'DEVICE_OFFLINE_AUTO_RECOVERY_ACTIVE'};
   const r=await agentCall(device,'/v1/restart',{});
   if(!r.ok)return {ok:false,status:r.status,error:'RESTART_REJECTED'};
-  await new Promise(resolve=>setTimeout(resolve,id==='windows'?12000:3000));
-  const after=await agentHealth(device);
-  return {ok:after.ok,status:after.ok?200:503,before,after};
+  await new Promise(resolve=>setTimeout(resolve,device.settleMs));
+  const result=await waitForRestartReadiness(()=>probeDevice(device),ms=>new Promise(resolve=>setTimeout(resolve,ms)),device.extraReadinessRetries);
+  return {...result,before};
 }
+// One Control Center process owns the 127.0.0.1:8793 listener; this gate is process-local.
+const runRestart=createRestartGate();
 const staticFiles={
   '/control/':{file:'control-center/index.html',type:'text/html; charset=utf-8'},
+  '/control/request-timeout.mjs':{file:'control-center/request-timeout.mjs',type:'text/javascript; charset=utf-8'},
+  '/control/ui-state.mjs':{file:'control-center/ui-state.mjs',type:'text/javascript; charset=utf-8'},
+  '/control/escape-html.mjs':{file:'control-center/escape-html.mjs',type:'text/javascript; charset=utf-8'},
   '/control/app.js':{file:'control-center/app.js',type:'text/javascript; charset=utf-8'},
   '/control/styles.css':{file:'control-center/styles.css',type:'text/css; charset=utf-8'}
 };
@@ -158,7 +170,7 @@ createServer(async(req,res)=>{
     if(req.method==='POST'&&url.pathname==='/control/api/restart'){
       if(!sameOrigin(req))return json(res,403,{error:'ORIGIN_DENIED'});
       const input=await readJson(req);
-      const result=await restartDevice(input.deviceId);
+      const result=await runRestart(()=>restartDevice(input.deviceId));
       return json(res,result.status||200,result);
     }
     if(req.method==='GET'&&url.pathname==='/control/healthz')return json(res,200,{ok:true,service:'byl-remote-control-center'});
